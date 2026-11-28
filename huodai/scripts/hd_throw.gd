@@ -30,6 +30,18 @@ func reset_all() -> void:
 		(f0["node"] as Node3D).queue_free()
 	_fx.clear()
 	_flash_t = 0.0
+	if _hud != null and _hud.has_method("flash_screen"):
+		_hud.flash_screen(0.0)   # 白屏立即清掉（旧版只在局内 update 里衰减：阵亡/撤离/
+		                         # 重开后白屏会一直糊在结算页、靶场和之后的局里）
+
+
+## 爆点到目标之间有没有墙（爆炸/闪光都不穿墙）
+func _clear_line(at: Vector3, to: Vector3) -> bool:
+	var a := at + Vector3(0.0, 0.3, 0.0)
+	var d := a.distance_to(to)
+	if d < 0.05:
+		return true
+	return _world.wall_hit(a, (to - a) / d, d) >= d - 0.3
 
 
 static func blocks_sight(a: Vector3, b: Vector3) -> bool:
@@ -84,7 +96,14 @@ func update(dt: float) -> void:
 		var v: Vector3 = p["vel"]
 		if not p["landed"]:
 			v.y -= 19.0 * dt
-			n.position += v * dt
+			# 撞墙反弹（旧版只看地面高度，雷直接穿墙飞进楼里）
+			var step := v * dt
+			var sl := step.length()
+			if sl > 0.0001 and _world.wall_hit(n.position, step / sl, sl + 0.08) < sl + 0.08:
+				v.x *= -0.35
+				v.z *= -0.35
+				step = Vector3(0.0, v.y * dt, 0.0)
+			n.position += step
 			n.rotate_x(dt * 6.0)
 			var gy: float = _world.ground_height(n.position.x, n.position.z, n.position.y)
 			if n.position.y <= gy + 0.07:
@@ -143,12 +162,18 @@ func _detonate(kind: String, at: Vector3) -> void:
 				var s: Dictionary = _soldiers.soldiers[si]
 				if bool(s.get("dead", true)):
 					continue
-				var d := (Vector3(s["pos"].x, float(s["pos"].y) + 1.0, s["pos"].z)).distance_to(at)
-				if d <= r:
-					_soldiers.apply_hit(si, dmg0 * (1.0 - 0.6 * d / r), false)
-			var pd := Vector3(_player.pos.x, _player.pos.y + 1.2, _player.pos.z).distance_to(at)
-			if pd <= r:
-				_player.hit(dmg0 * 0.8 * (1.0 - 0.6 * pd / r))
+				var sc := Vector3(s["pos"].x, float(s["pos"].y) + 1.0, s["pos"].z)
+				var d := sc.distance_to(at)
+				if d <= r and _clear_line(at, sc):
+					# 破片：甲伤 = 伤害、四级穿透（旧版走默认 ad0/pen2——精英四级甲/首领
+					# 五级甲入肉系数 0，雷炸精英首领恒 0 伤、甲也永不磨损）
+					var dm := dmg0 * (1.0 - 0.6 * d / r)
+					_soldiers.apply_hit(si, dm, false, dm, 4)
+			var pc := Vector3(_player.pos.x, _player.pos.y + 1.2, _player.pos.z)
+			var pd := pc.distance_to(at)
+			if pd <= r and _clear_line(at, pc):
+				var pdm := dmg0 * 0.8 * (1.0 - 0.6 * pd / r)
+				_player.hit(pdm, pdm, 4)
 			_soldiers.hear_shot(at, 90.0)
 			_fx.push_back(_mk_fx(at, "boom", 0.45, Color(1.0, 0.6, 0.25)))
 		"smoke":
@@ -164,14 +189,14 @@ func _detonate(kind: String, at: Vector3) -> void:
 			var to_f := (at - pe).normalized()
 			var fwd: Vector3 = -_player.cam.global_transform.basis.z
 			if pe.distance_to(at) <= rf + 1.0 and fwd.dot(to_f) > 0.25 \
-					and not blocks_sight(pe, at):
+					and not blocks_sight(pe, at) and _clear_line(at, pe):
 				_flash_t = 2.0
 			for si2 in _soldiers.soldiers.size():
 				var s2: Dictionary = _soldiers.soldiers[si2]
 				if bool(s2.get("dead", true)):
 					continue
 				var se := Vector3(s2["pos"].x, float(s2["pos"].y) + 1.5, s2["pos"].z)
-				if se.distance_to(at) <= rf and not blocks_sight(se, at):
+				if se.distance_to(at) <= rf and not blocks_sight(se, at) and _clear_line(at, se):
 					s2["blind_t"] = float(def3["blind_t"])
 			_fx.push_back(_mk_fx(at, "boom", 0.25, Color(1.0, 1.0, 0.95)))
 

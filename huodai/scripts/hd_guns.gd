@@ -447,6 +447,8 @@ var _fire_prev := false    # 开火键边沿检测：半自动/栓动（表 auto
 var _press_shots := 0      # 本次扳机按压内已发数（cd_profile 射速档案的档位
                            # 索引；松开扳机/切枪/换弹归零——超点射「再按又是
                            # 新的一对」；不带档案的枪不消费此计数，零行为变化）
+var _release_t := 1.0      # 扳机松开累计秒（满 PROFILE_RESET_T 才复位射速档案）
+const PROFILE_RESET_T := 0.25
 var _trig_delay := 0.0     # 扳机蓄力剩余秒（表 trigger_delay>0 的枪——M250 弹链
                            # 机枪 0.5s：按下先蓄力再出第一发，松开/切枪复位重蓄）
 var _burst_left := 0       # 三连发剩余发数（表 burst>0 的枪——MK4：点一下边沿
@@ -618,9 +620,15 @@ func update(dt: float) -> void:
 	# 换弹/没弹）时冷却 clamp 归零——松手重置节拍，负盈余不攒出偷跑
 	var fire_pressed := Input.is_action_pressed("hd_fire")
 	if not fire_pressed:
-		_press_shots = 0   # 松开扳机：按压计数复位（cd_profile 档位回零——
-		                   # 再按又是一对新的超点射；不带档案的枪无感）
+		# 松开扳机满 PROFILE_RESET_T 才复位按压计数（cd_profile 档位回零——再按又是
+		# 一组新的超点射）。旧版一松就复位：AN-94 每秒狂点 6 下 = 次次都是 1800rpm
+		# 三连，持续火力 1080rpm 超过全场所有枪；不带档案的枪无感
+		_release_t += dt
+		if _release_t >= PROFILE_RESET_T:
+			_press_shots = 0
 		_trig_delay = 0.0  # 松开同时放弃蓄力：再按重新蓄满（M250 0.5s）
+	else:
+		_release_t = 0.0
 	var fire_tap := fire_pressed and not _fire_prev
 	_fire_prev = fire_pressed
 	# SR25 全自动套件（SR25_MODS.fullauto，2026-10-26 用户定案）：覆写 auto/burst

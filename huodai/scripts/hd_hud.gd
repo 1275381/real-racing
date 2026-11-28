@@ -92,6 +92,15 @@ var _menu: Control
 var _menu_title: Label
 var _menu_sub: Label
 var _menu_rows: Array = []               # 三行选项 Label（靶场模式末行隐藏）
+## 实战暂停菜单二次确认（2026-11 合理性检查）：1/2/3 恰是切枪/医疗包键，旧版误按 Esc 后
+## 再按一下就「视同阵亡」丢光装备——现在同键 1.6 s 内按第二次才执行；开菜单 0.3 s 内不收键
+const MENU_CONFIRM_MS := 1600
+const MENU_GRACE_MS := 300
+const RESULT_GRACE_MS := 800             # 结算页出现 0.8 s 内不收键（换弹按 R 不会秒开下一局）
+var _menu_arm_code := -1
+var _menu_arm_ms := 0
+var _menu_open_ms := 0
+var _result_open_ms := 0
 var _menu_esc: Label
 var _menu_kind := "mission"              # 菜单模式：mission 实战 / range 靶场（main 在模式流转处同步）
 var _result: Control
@@ -1056,12 +1065,53 @@ func _apply_menu_texts() -> void:
 		var row := _menu_rows[i] as Label
 		row.text = str(rows[i]) if i < rows.size() else ""
 		row.visible = i < rows.size()
+		var armed: bool = _menu_kind != "range" and _menu_arm_code == KEY_1 + i
+		if armed:
+			row.text = "再按一次 %d 确认 → %s" % [i + 1, str(rows[i]).substr(4)]
+		row.add_theme_color_override("font_color", COL_LOSE if armed else COL_TEXT)
 
 func show_menu() -> void:
 	if _menu == null:
 		setup()
 	menu_visible = true
 	_menu.visible = true
+	_menu_open_ms = Time.get_ticks_msec()
+	_menu_arm_code = -1
+	_apply_menu_texts()
+
+
+## 暂停菜单按键（HUD._input 与 main._route_key 兜底共用）：返回 true = 已消费。
+## 靶场两项不丢东西，单按即执行；实战三项都视同阵亡，要同键二次确认
+func menu_key(code: int) -> bool:
+	var now := Time.get_ticks_msec()
+	if code == KEY_ESCAPE:
+		hide_menu()
+		return true
+	if code != KEY_1 and code != KEY_2 and code != KEY_3:
+		return false
+	if _menu_kind == "range" and code == KEY_3:
+		return false   # 靶场菜单只有两项
+	if now - _menu_open_ms < MENU_GRACE_MS:
+		return true
+	if _menu_kind != "range" and not (_menu_arm_code == code and now - _menu_arm_ms <= MENU_CONFIRM_MS):
+		_menu_arm_code = code
+		_menu_arm_ms = now
+		_apply_menu_texts()
+		return true
+	_menu_arm_code = -1
+	hide_menu()
+	match code:
+		KEY_1:
+			menu_restart.emit()
+		KEY_2:
+			# 模式分化：靶场菜单 2=离开靶场（回大厅）；实战 2=重开靶场
+			if _menu_kind == "range":
+				menu_abort.emit()
+			else:
+				menu_range.emit()
+		KEY_3:
+			menu_abort.emit()
+	return true
 
 
 func hide_menu() -> void:
@@ -1076,6 +1126,7 @@ func hide_menu() -> void:
 func show_result(win: bool, s: Dictionary) -> void:
 	if _result == null:
 		setup()
+	_result_open_ms = Time.get_ticks_msec()
 	var kills := maxi(0, int(s.get("kills", 0)))
 	var value := float(s.get("value", 0.0))
 	var tsec := maxf(0.0, float(s.get("time_sec", 0.0)))
@@ -1160,29 +1211,13 @@ func _input(event: InputEvent) -> void:
 				return
 		get_viewport().set_input_as_handled()
 	elif menu_visible:
-		match code:
-			KEY_1:
-				hide_menu()
-				menu_restart.emit()
-			KEY_2:
-				hide_menu()
-				# 模式分化：靶场菜单 2=离开靶场（回大厅）；实战 2=重开靶场
-				if _menu_kind == "range":
-					menu_abort.emit()
-				else:
-					menu_range.emit()
-			KEY_3:
-				# 靶场菜单只有两项：3 不消费不动作（main._route_key 兜底同口径）
-				if _menu_kind == "range":
-					return
-				hide_menu()
-				menu_abort.emit()
-			KEY_ESCAPE:
-				hide_menu()
-			_:
-				return
+		if not menu_key(code):
+			return
 		get_viewport().set_input_as_handled()
 	elif result_visible:
+		if Time.get_ticks_msec() - _result_open_ms < RESULT_GRACE_MS:
+			get_viewport().set_input_as_handled()
+			return
 		match code:
 			KEY_R:
 				result_restart.emit()

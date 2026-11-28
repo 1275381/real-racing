@@ -52,6 +52,7 @@ var _warned := {}                    # 局时提醒（已提示的剩余秒档�
 var _airdrop_fired := false          # 本局空投已投放
 var _raid_wear := {}                 # 本局各枪磨损（开火发数 × DUR_PER_SHOT，局终写回 stash）
 var _raid_insured := false           # 本局出发时投了保
+var _last_deploy := {}               # 上次出发参数（重开沿用地图/天气/保险，不退回默认晴天裸局）
 var _tut := -1                       # 首局引导步骤：-1 关 / 0 搜箱 / 1 看指南针 / 2 撤离
 var _tut_face_t := 0.0               # 第 2 步：对准撤离点的持续秒数
 const TUT_TEXT := [
@@ -316,6 +317,7 @@ func _start_mission(loadout: Dictionary) -> void:
 	paused = false
 	_raid_live = true
 	_raid_loadout = loadout.duplicate()
+	_last_deploy = loadout.duplicate()
 	_raid_wear = {}
 	# 保险（出发页勾选）：按所带装备价值 30% 预付；现金不够就不保
 	_raid_insured = false
@@ -339,8 +341,9 @@ func _start_mission(loadout: Dictionary) -> void:
 		for drop in locks.roll_key_drops(randi(), world.container_spots):
 			loot._spawn_ground(drop["item"], drop["pos"])
 		_inject_keycards()
-	if stash.armor_buy_lv > 0:
-		player.wear_armor(stash.armor_buy_lv)   # 起始甲（③区购买档）满耐久上场
+	# 起始甲（③区购买档）满耐久上场；没买 = 无甲（level 0）。必须每局都设：
+	# 旧版只在买了时才设，局内穿上的五/六级甲会免费带进之后每一局
+	player.wear_armor(stash.armor_buy_lv)
 	# 随机出生（每图 5 处图缘，改进方案第 6 节）
 	var sp_list: Array = world.spawn_points()
 	var sp: Vector3 = sp_list[randi() % sp_list.size()]
@@ -449,6 +452,15 @@ func _enter_range() -> void:
 	soldiers.reset_all()
 	loot.reset_all()
 	targets.reset_all()
+	thrower.reset_all()
+	player.wear_armor(0)
+	# 靶场里别残留上一局的局时/指南针/物资栏/引导卡（旧版进靶场原样挂着）
+	_tut = -1
+	hud.set_tutorial(-1, 0, "")
+	hud.set_raid_timer(-1.0)
+	hud.set_compass(0.0, [])
+	hud.set_uses({})
+	hud.set_armor(0.0, 0)
 	airdrop.reset()
 	var lane := HDData.HALL_CENTER + Vector3(0.0, 0.0, 11.0)   # 中间射位（馆内射击线，-Z 朝靶道）
 	# 出生 y 贴地下馆地坪（-6.94）：带地下域 hint 采样（默认 hint 会返回地表 0）
@@ -476,6 +488,7 @@ func _back_to_lobby() -> void:
 	# 靶场离场绝不回收——练习弹是虚拟弹药，回写库存=靶场无限刷弹漏洞
 	_abandon_if_live()
 	hud.hide_inventory()
+	thrower.reset_all()   # 闪光白屏/烟雾不带回大厅
 	mode = Mode.LOBBY
 	hud.set_ttk("")   # TTK 只属于靶场（左上角标签离场清空）
 	# 回大厅恢复晴朗（阶段 C）：大厅期间世界背景与 AI 参数都回缺省态
@@ -499,7 +512,11 @@ func _restart_current() -> void:
 	if mode == Mode.RANGE:
 		_enter_range()
 	else:
-		_start_mission(stash.loadout)
+		# 沿用上次的地图/天气/保险勾选；枪按（阵亡后已修复的）当前出发配置
+		var lo := _last_deploy.duplicate()
+		lo["primary"] = stash.loadout.get("primary", "")
+		lo["secondary"] = stash.loadout.get("secondary", "")
+		_start_mission(lo)
 
 ## 靶馆氛围：进 RANGE 时收雾收紧些（室内感由世界侧灯光承担，这里只做节奏差异）
 func _apply_mode_visuals() -> void:
@@ -513,6 +530,7 @@ func _apply_mode_visuals() -> void:
 ## 除外）、记一次阵亡。返回结算明细供结算页/提示用
 func _lose_raid() -> Dictionary:
 	_raid_live = false
+	thrower.reset_all()
 	_reclaim_ammo()   # 先按实际剩余备弹记账（保险退回的是真剩下的那些发数）
 	_apply_wear()
 	var bag_v := 0
@@ -589,7 +607,10 @@ func _fail_raid(title: String) -> void:
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 
 func _win_raid(via: String = "main") -> void:
+	if mode != Mode.MISSION or not _raid_live:
+		return   # 同一帧先阵亡（_fail_raid 已结算）再读满撤离：不能二次结算
 	_raid_live = false
+	thrower.reset_all()
 	if _tut >= 0:
 		_tut_finish("新手引导完成 —— 第一次活着撤出来了")
 	_using = {}
@@ -648,8 +669,12 @@ func _on_hit_enemy(kind: String, idx: int, point: Vector3, dmg: float, head: boo
 		hud.hitmark(head, bool(rb.get("killed", false)), false)
 		audio.play_hit()
 		return
+	# 多弹丸（霰弹）：枪甲伤按弹丸数均摊——旧版每颗弹丸都吃满 28 甲伤，一枪 6 颗
+	# = 168 甲伤，五/六级甲一发清空
+	var gd: Dictionary = Guns.gun_by_id(guns.cur_id)
+	var pel := maxi(1, int(ammo.get("pellets", gd.get("pellets", 1))))
 	var res: Dictionary = soldiers.apply_hit(idx, dmg * float(ammo.get("dmg_mul", 1.0)),
-			head, float(Guns.gun_by_id(guns.cur_id).get("ad", 0.0)),
+			head, float(gd.get("ad", 0.0)) / float(pel),
 			int(ammo.get("pen", 2)))
 	hud.hitmark(head, bool(res.get("killed", false)), bool(res.get("armor", false)))
 	audio.play_hit()
@@ -703,8 +728,8 @@ func _on_soldier_killed(info: Dictionary) -> void:
 
 ## 玩家搜完一个容器（合同推进）：safe/vault 计保险箱类，其余计所在分区容器
 func _on_loot_searched(cls: String, zone: String) -> void:
-	if mode != Mode.MISSION or not _raid_live:
-		return
+	if mode != Mode.MISSION or not _raid_live or cls == "dropbox":
+		return   # 阵亡补给盒不算「搜容器」合同（否则打死人就能刷搜索类合同）
 	_feed_contract_done(stash.contract_add(
 			"safe" if cls == "safe" or cls == "vault" else "zone", zone, 1))
 
@@ -743,8 +768,8 @@ func _on_lock_unlocked(lock_id: String) -> void:
 				Color(0.95, 0.85, 0.4))
 
 ## 敌弹命中：扣血 + 受击方向弧（来袭方向相对视线：0 正前、+ 右侧）
-func _on_player_hit(dmg: float, from: Vector3) -> void:
-	player.hit(dmg, HDData.ENEMY_GUN_AD, HDData.ENEMY_GUN_PEN)
+func _on_player_hit(dmg: float, from: Vector3, pen: int = HDData.ENEMY_GUN_PEN) -> void:
+	player.hit(dmg, HDData.ENEMY_GUN_AD, pen)
 	var to := from - player.pos
 	var fwd := Vector2(sin(player.yaw), cos(player.yaw))
 	var right := Vector2(-cos(player.yaw), sin(player.yaw))
@@ -753,10 +778,17 @@ func _on_player_hit(dmg: float, from: Vector3) -> void:
 
 ## 玩家开枪：枪声传播，60 m 内的敌人警觉（改进方案第 3 节；靶场不传播）
 func _on_player_fired() -> void:
+	if guns.cur_id == "knife":
+		# 刀：不磨枪、不响枪声——只惊动贴身 4 m 内（旧版按 60 m 枪声全图拉仇恨）
+		if mode == Mode.MISSION and _raid_live:
+			soldiers.hear_shot(player.pos + Vector3(0.0, 1.5, 0.0), 4.0)
+		return
 	if mode == Mode.MISSION and _raid_live:
 		_raid_wear[guns.cur_id] = float(_raid_wear.get(guns.cur_id, 0.0)) + HDData.DUR_PER_SHOT
 		# 消音器：惊动半径 60 → 20 m；雨天再乘变体掩声系数（0.6 → 36/12 m）
-		var hr: float = (HDData.SUP_HEAR_R if stash.suppressed(guns.cur_id)
+		var quiet: bool = stash.suppressed(guns.cur_id) \
+				or bool(Guns.gun_by_id(guns.cur_id).get("integral_sup", false))   # AS Val 一体消音
+		var hr: float = (HDData.SUP_HEAR_R if quiet
 				else HDSoldiers.SHOT_HEAR_R) * HDData.v_f("hear", 1.0)
 		soldiers.hear_shot(player.pos + Vector3(0.0, 1.5, 0.0), hr)
 		# 远处听不到枪声的兵：子弹从身边飞过也会警觉（破空声）
@@ -919,7 +951,7 @@ func _step_mission(dt: float) -> void:
 	if d <= HDData.EXTRACT_R and best_id == "paid" and stash.cash < HDData.PAID_PRICE:
 		hud.set_prompt("付费撤离需 ₵%s —— 现金不足" % HDHud._fmt(HDData.PAID_PRICE), -1.0)
 		_extract_t = maxf(0.0, _extract_t - dt * 2.0)
-	elif d <= HDData.EXTRACT_R:
+	elif d <= HDData.EXTRACT_R and _raid_live and not player.dead:
 		_extract_t += dt
 		if _extract_t >= HDData.EXTRACT_HOLD:
 			_extract_t = 0.0
@@ -942,6 +974,8 @@ func _step_world_only(dt: float) -> void:
 	soldiers.update(dt, true)
 	targets.update(dt)
 	airdrop.update(dt)
+	thrower.update(dt)   # 背包开着也照常飞/炸/散烟（旧版冻在半空）
+	_step_use(dt)
 	hud.set_health(player.health, 100.0)
 	_extract_t = maxf(0.0, _extract_t - dt * 2.0)
 	hud.set_extract(_extract_t, HDData.EXTRACT_HOLD)
@@ -957,7 +991,9 @@ func _step_footsteps() -> void:
 	var stride := 2.0 if player.sprinting else 1.5
 	if _step_acc >= stride:
 		_step_acc = 0.0
-		var hard: bool = absf(world.ground_height(player.pos.x, player.pos.z, player.pos.y + 0.5)) > 0.02
+		# 航天基地全图铺装 → 混凝土；大坝野外沙地，脚下不是地表平面（靶场地坪）才算硬地
+		var hard: bool = world.map_id == "space" \
+				or absf(world.ground_height(player.pos.x, player.pos.z, player.pos.y + 0.5)) > 0.02
 		audio.play_step(0.12 if player.crouching else (0.6 if player.sprinting else 0.32),
 				"concrete" if hard else "sand")
 
@@ -989,17 +1025,30 @@ func _range_ttk_text() -> String:
 	if guns.cur_id == "":
 		return ""
 	var g: Dictionary = Guns.gun_by_id(guns.cur_id)
-	var ammo: Dictionary = Guns.ammo_by_id(stash.ammo_kind_of(guns.cur_id))
-	var dmg: float = float(g.get("dmg", 20.0)) * float(ammo.get("dmg_mul", 1.0)) \
-			* float(ammo.get("pellets", 1.0))   # 双头弹按两弹头全中合并估 TTK
+	var melee := bool(g.get("melee", false))
+	var ammo: Dictionary = {} if melee else Guns.ammo_by_id(stash.ammo_kind_of(guns.cur_id))
+	# 与实战同口径（2026-11 合理性检查）：弹丸数取弹种覆盖或枪自带（霰弹 6 颗——
+	# 旧版只看弹种，霰弹按 1 颗算出 9 发 6.4 s，实际 2 发）、消音器 ×0.92、
+	# 匕首按六级穿透且甲伤 = 伤害
+	var pel := float(ammo.get("pellets", g.get("pellets", 1)))
+	var dmg: float = float(g.get("dmg", 20.0)) * float(ammo.get("dmg_mul", 1.0)) * pel
+	if not melee and stash.suppressed(guns.cur_id):
+		dmg *= HDData.SUP_DMG_MUL
+	var ad: float = dmg if melee else float(g.get("ad", 0.0))
+	var pen: int = 6 if melee else int(ammo.get("pen", 2))
 	var cd: float = float(g.get("cd", 0.1))
 	var prof: Array = g.get("cd_profile", [])
 	if not prof.is_empty():
 		cd = float(prof.back())
-	var sim: Dictionary = targets.ttk_sim(dmg, float(g.get("ad", 0.0)),
-			int(ammo.get("pen", 2)), cd, float(g.get("trigger_delay", 0.0)))
+	var sim: Dictionary = targets.ttk_sim(dmg, ad, pen, cd, float(g.get("trigger_delay", 0.0)))
+	var ttk := float(sim["ttk"])
+	if not prof.is_empty():
+		# 射速档案（AN-94 前三发 1800）：按发逐档累加间隔，别全按稳态算
+		ttk = float(g.get("trigger_delay", 0.0))
+		for k in maxi(0, int(sim["shots"]) - 1):
+			ttk += float(prof[mini(k, prof.size() - 1)])
 	return "TTK %.2fs · %d 发 · 假人 %d血/%d甲 · %s" % [
-			float(sim["ttk"]), int(sim["shots"]), int(targets.dummy_hp_max),
+			ttk, int(sim["shots"]), int(targets.dummy_hp_max),
 			targets.armor_lv, String(g.get("name", guns.cur_id))]
 
 ## ---- 第三阶段：局时 / 撤离点 / 电闸 / 物资 ----
@@ -1122,7 +1171,7 @@ func _compass_marks() -> Array:
 				var wait := maxf(0.0, HDData.DAM_OPEN_T - _raid_t)
 				label = "%s %d:%02d 后开放" % [_ext_short("dam"), int(wait) / 60, int(wait) % 60]
 			elif eid == "lever":
-				label = "拉闸撤离 · 未通电"
+				label = "%s · 未通电" % str(def["name"])   # 按图取名（航天基地叫试车场尾门）
 		marks.append({"bearing": _bearing(dx, dz), "label": label, "color": col})
 	var lev: Dictionary = _extracts.get("lever", {})
 	if bool(lev.get("enabled", false)) and not bool(lev.get("open", false)):
@@ -1183,7 +1232,7 @@ func _use_item(kind: String) -> void:
 	if kind == "medkit" and player.health >= 100.0:
 		hud.feed("血量已满", Color(0.85, 0.87, 0.82))
 		return
-	if kind == "plate" and player.armor >= player.armor_max():
+	if kind == "plate" and player.armor_lv > 0 and player.armor >= player.armor_max():
 		hud.feed("护甲已满", Color(0.85, 0.87, 0.82))
 		return
 	if kind.begins_with("armor"):
@@ -1194,6 +1243,12 @@ func _use_item(kind: String) -> void:
 			hud.feed("%s 耐久已满" % str(HDData.ARMOR_CLASSES[lv]["name"]),
 					Color(0.85, 0.87, 0.82))
 			return
+	if kind == "ammo" and guns.cur_id == "knife":
+		hud.feed("刀不用子弹 —— 先切回枪再用弹药盒", Color(0.85, 0.87, 0.82))
+		return
+	# 用物资要收枪：先退出开镜（旧版读条 3 s 期间镜头卡在 6× 镜里退不出来）
+	player.ads = 0.0
+	player.zoom = 1.0
 	_using = {"kind": kind, "t": 0.0, "dur": float(c["use_t"])}
 
 func _step_use(dt: float) -> void:
@@ -1219,7 +1274,12 @@ func _step_use(dt: float) -> void:
 		"pills":
 			_regen_left += HDData.PILLS_HEAL
 		"plate":
-			player.armor = minf(player.armor_max(), player.armor + HDData.PLATE_ARMOR)
+			if player.armor_lv <= 0:
+				# 没穿甲：护甲板单插当简易二级防护（旧版无甲时插板被判「护甲已满」白占格）
+				player.wear_armor(2)
+				player.armor = minf(player.armor_max(), HDData.PLATE_ARMOR)
+			else:
+				player.armor = minf(player.armor_max(), player.armor + HDData.PLATE_ARMOR)
 		"ammo":
 			var mag := int(Guns.gun_by_id(guns.cur_id).get("mag", 30))
 			guns.reserve += mag * HDData.AMMO_BOX_MAGS
@@ -1252,6 +1312,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		_route_key((event as InputEventKey).keycode)
 
+## 关窗/Cmd+Q：局内未结算按放弃结算（旧版直接退出 = 不记阵亡、不扣弹、不磨损，免费重来）
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_abandon_if_live()
+
 func _route_key(code: int) -> void:
 	# 结算页：R 再来 / Enter 回大厅
 	if hud.result_visible:
@@ -1264,17 +1329,9 @@ func _route_key(code: int) -> void:
 	# 靶场 2=离开靶场回大厅、3 不存在；HUD._input 已先处理并标记消费，
 	# 此处是与 HUD 同口径的兜底分发）
 	if hud.menu_visible:
-		if code == KEY_1:
-			hud.menu_restart.emit()
-		elif code == KEY_2:
-			if mode == Mode.RANGE:
-				hud.menu_abort.emit()
-			else:
-				hud.menu_range.emit()
-		elif code == KEY_3 and mode != Mode.RANGE:
-			hud.menu_abort.emit()
-		elif code == KEY_ESCAPE:
-			hud.hide_menu()
+		# 与 HUD._input 同一套（实战三项同键二次确认，见 HUD.menu_key）
+		hud.menu_key(code)
+		if code == KEY_ESCAPE:
 			paused = false
 			if mode != Mode.LOBBY:
 				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
@@ -1282,6 +1339,9 @@ func _route_key(code: int) -> void:
 	# 大厅：全部转发给 lobby
 	if lobby.lobby_visible:
 		lobby.handle_key(code)
+		return
+	# 背包开着：其余按键一律不作用到局内（旧版 3-6 物资 / 7-9 投掷 / B / H 照常触发）
+	if hud.inv_visible:
 		return
 	# 对局内：Tab 背包（只在实战；打开后的按键由 HUD 自处理并消费）
 	if code == KEY_TAB and mode == Mode.MISSION:
@@ -1346,7 +1406,7 @@ func _throw_item(kind: String) -> void:
 		return
 	if not stash.consume_throwable(kind):
 		var def: Dictionary = HDData.THROWABLES.get(kind, {})
-		hud.feed("没有%s了 —— 交易行③区可购" % str(def.get("name", kind)),
+		hud.feed("没有%s了 —— 交易行⑥区可购" % str(def.get("name", kind)),
 				Color(0.85, 0.87, 0.82))
 		return
 	var from := player.pos + Vector3(0.0, 1.55, 0.0)

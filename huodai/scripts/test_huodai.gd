@@ -2481,7 +2481,7 @@ func _run() -> void:
 	#        合并后 count_vertices 相等——append_from 平移拷贝零焊接零
 	#        丢失（commit 前不 index()，纯加和）；POLY_MIN 红线口径不变
 	var uni_bad: Array = []
-	for g_def in Guns.GUNS:
+	for g_def in Guns.GUNS + Guns.MELEE:   # 匕首挪进 MELEE 表后照样验 unibody
 		var u_gid: String = str(g_def["id"])
 		# 合并前基准：四路工厂直接产物 + 同参 _finish_gun 镜体（= 合并
 		# 链里 merge_unibody 之前的完整形态；漏镜体会差出 iron 机瞄 2 盒
@@ -4004,9 +4004,11 @@ func _run() -> void:
 	check("an94 第 3→4 发回落稳态 600rpm（6 帧 ±1）",
 		steady_gap >= 0.08 and steady_gap <= 0.12,
 		"第3→4发间隔=%.4fs" % steady_gap)
-	# ③ 松开再按：按压计数复位，又一对新的 1800rpm 超点射
+	# ③ 松开满 0.25 s 再按：按压计数复位，又一对新的 1800rpm 超点射
+	#    （2026-11 合理性检查：松开不足 0.25 s 不复位——防狂点刷 1800rpm，见 ③b）
 	await frames(8)
-	main.guns.update(1.0 / 60.0)
+	for i in 20:
+		main.guns.update(1.0 / 60.0)
 	Input.action_press("hd_fire")
 	var re_frames: Array = []
 	var re_prev: int = main.guns.ammo
@@ -4023,6 +4025,31 @@ func _run() -> void:
 	check("an94 松开再按首对间隔复位（再一对 1800rpm）",
 		re_gap >= 0.0 and re_gap <= 0.05,
 		"再按首对间隔=%.4fs（帧 %s）" % [re_gap, str(re_frames.slice(0, 2))])
+	# ③b 狂点：松开只 3 帧（0.05 s）就再按——不复位，首发间隔按稳态 600rpm
+	for i in 20:
+		main.guns.update(1.0 / 60.0)
+	Input.action_press("hd_fire")
+	for i in 12:
+		main.guns.update(1.0 / 60.0)   # 打出前三发（进入稳态档）
+	Input.action_release("hd_fire")
+	for i in 3:
+		main.guns.update(1.0 / 60.0)
+	Input.action_press("hd_fire")
+	var tap_frames: Array = []
+	var tap_prev: int = main.guns.ammo
+	for i in 30:
+		main.guns.update(1.0 / 60.0)
+		if main.guns.ammo < tap_prev:
+			tap_frames.append(i)
+			tap_prev = main.guns.ammo
+	Input.action_release("hd_fire")
+	for i in 20:
+		main.guns.update(1.0 / 60.0)
+	var tap_gap: float = -1.0
+	if tap_frames.size() >= 2:
+		tap_gap = float(tap_frames[1] - tap_frames[0]) / 60.0
+	check("an94 狂点不刷超点射（松开 <0.25 s 再按仍按 600rpm 稳态）", tap_gap >= 0.08,
+		"狂点首对间隔=%.4fs（帧 %s）" % [tap_gap, str(tap_frames.slice(0, 2))])
 	# ④ B 键三连发模式（2026-10-31 用户定案）：默认超点射连发；B 切三连发——
 	#    tap 一下恰 3 发（1800rpm 轮内）；轮间锁内 tap 不起射；按住不连发；
 	#    再 B 切回超点射
@@ -4988,6 +5015,187 @@ func _run() -> void:
 		"%d → %d" % [dam_obs_before, main.world.obstacles.size()])
 	check("往返 dam：撤离点名回大坝口径", _ext_names_has(main.world, "大坝撤离"))
 	main._raid_live = false
+
+	# ===== 2026-11 合理性检查修复回归 =====
+	var zq_STK = main.stash
+	main.lobby.hide_lobby()
+	# 存档：开局护甲档 / 增高架买断态要能读回（旧版读档只清零）
+	zq_STK.armor_buy_lv = 2
+	zq_STK.risers_owned = true
+	zq_STK.save()
+	var zq_st_rt := HDStash.new()
+	check("存档往返：开局护甲档与增高架买断态不丢", zq_st_rt.armor_buy_lv == 2 and zq_st_rt.risers_owned)
+	zq_STK.armor_buy_lv = 0
+	zq_STK.risers_owned = false
+	zq_STK.save()
+	# 系统时间回拨不能反复签到 / 刷合同
+	var zq_dl0: String = zq_STK.daily_last
+	zq_STK.daily_last = "2999-01-01"
+	check("时间回拨：签到不可领", not zq_STK.can_check_in())
+	zq_STK.daily_last = "2000-01-01"
+	check("日期往后：签到可领", zq_STK.can_check_in())
+	zq_STK.daily_last = zq_dl0
+	zq_STK.daily_contracts()
+	var zq_cday0: String = zq_STK.contracts_day
+	var zq_cts0 := str(zq_STK.contracts)
+	zq_STK.contracts_day = "2999-01-01"
+	zq_STK.daily_contracts()
+	check("时间回拨：合同不重发", zq_STK.contracts_day == "2999-01-01" and str(zq_STK.contracts) == zq_cts0)
+	zq_STK.contracts_day = zq_cday0
+	# 保险：侦察手枪的消音器永不丢，不计押上价值
+	if not zq_STK.sup_owned.has("pistol"):
+		zq_STK.sup_owned.append("pistol")
+	check("侦察手枪消音器不计入押上价值", zq_STK.carried_value({"primary": "pistol", "secondary": ""})
+		== zq_STK.ammo_of("pistol") * int(HDData.AMMO_PRICE.get("pistol", 0)))
+	zq_STK.sup_owned.erase("pistol")
+	# 阵亡补给盒品质封顶：小兵 ≤ 蓝、精英 绿–紫
+	var zq_cap_ok := true
+	for i in 200:
+		if int(HDData.roll_range("center", 0, 2)["rarity"]) > 2:
+			zq_cap_ok = false
+		var zq_er := int(HDData.roll_range("center", 1, 3)["rarity"])
+		if zq_er < 1 or zq_er > 3:
+			zq_cap_ok = false
+	check("阵亡补给盒品质封顶（小兵≤蓝 / 精英 绿–紫）", zq_cap_ok)
+	# 匕首不进枪表、不可购买
+	var zq_knife_in_shop := false
+	for zq_g_def in Guns.GUNS:
+		if str(zq_g_def["id"]) == "knife":
+			zq_knife_in_shop = true
+	check("匕首不在枪表（交易行/出发页不出现）、不可购买", not zq_knife_in_shop
+		and Guns.shop_gun_by_id("knife").is_empty() and not zq_STK.buy_gun("knife")
+		and bool(Guns.gun_by_id("knife").get("melee", false)))
+	check("价格倒挂修正：乌兹 < 汤姆逊 · QJB201 < M3",
+		int(Guns.gun_by_id("uzi")["price"]) < int(Guns.gun_by_id("smg")["price"])
+		and int(Guns.gun_by_id("qjb201")["price"]) < int(Guns.gun_by_id("m3")["price"]))
+	check("AS Val 一体消音：不能再加装消音器", not zq_STK.sup_allowed("asval"))
+	# 护甲不跨局白带
+	zq_STK.armor_buy_lv = 0
+	main._start_mission({"primary": "pistol", "secondary": ""})
+	await frames(2)
+	main.player.wear_armor(6)
+	main._raid_live = false
+	main._start_mission({"primary": "pistol", "secondary": ""})
+	await frames(2)
+	check("局内穿的六级甲不带进下一局", main.player.armor_lv == 0 and main.player.armor == 0.0)
+	# 碎甲后护甲板照样能插；没甲插板 = 简易二级防护
+	main.player.wear_armor(4)
+	main.player.hit(10.0, 500.0, 3)
+	check("碎甲保留甲等级（耐久 0）", main.player.armor_lv == 4 and main.player.armor == 0.0)
+	main.loot.backpack.append(HDData.make_consumable("plate"))
+	main._use_item("plate")
+	for i in 200:
+		main._step_use(1.0 / 60.0)
+	check("碎甲后插护甲板恢复耐久", main.player.armor >= HDData.PLATE_ARMOR - 0.01,
+		"armor=%.1f" % main.player.armor)
+	main.player.wear_armor(0)
+	main.loot.backpack.append(HDData.make_consumable("plate"))
+	main._use_item("plate")
+	for i in 200:
+		main._step_use(1.0 / 60.0)
+	check("没穿甲插板 = 简易二级防护", main.player.armor_lv == 2 and main.player.armor > 0.0)
+	# 敌弹分档穿透：首领（5 级弹）打四级甲玩家照样入肉
+	main.player.wear_armor(4)
+	main.player.health = 100.0
+	main._on_player_hit(20.0, main.player.pos + Vector3(5, 1.5, 0), 5)
+	check("首领 5 级弹打四级甲入肉（旧版恒 2 级弹 = 0）", main.player.health < 100.0,
+		"hp=%.1f" % main.player.health)
+	main.player.health = 100.0
+	main.player.wear_armor(0)
+	# 破片雷：精英受伤且磨甲；隔墙炸不到
+	var zq_el_i := -1
+	for i in main.soldiers.soldiers.size():
+		var zq_sv: Dictionary = main.soldiers.soldiers[i]
+		if str(zq_sv["tier"]) == "elite" and not zq_sv["dead"]:
+			zq_el_i = i
+			break
+	var zq_elv: Dictionary = main.soldiers.soldiers[zq_el_i]
+	var zq_ehp0: float = float(zq_elv["hp"]) + float(zq_elv.get("armor", 0.0))
+	main.thrower._detonate("frag", zq_elv["pos"] + Vector3(1.5, 0.3, 0.0))
+	check("破片雷炸精英：有伤害（旧版四级甲恒 0）", float(zq_elv["hp"]) + float(zq_elv.get("armor", 0.0)) < zq_ehp0,
+		"hp+armor %.0f → %.0f" % [zq_ehp0, float(zq_elv["hp"]) + float(zq_elv.get("armor", 0.0))])
+	var zq_wall_ob: Dictionary = main.world.obstacles[0]
+	for zq_ob in main.world.obstacles:
+		if float(zq_ob.get("top", 0.0)) >= 3.0 and float(zq_ob["hx"]) >= 2.0 and float(zq_ob["hz"]) <= 1.0:
+			zq_wall_ob = zq_ob
+			break
+	var zq_wc := Vector3(float(zq_wall_ob["cx"]), 0.0, float(zq_wall_ob["cz"]))
+	var zq_off := float(zq_wall_ob["hz"]) + 1.0
+	check("爆点与目标隔墙：视线判定被墙挡", not main.thrower._clear_line(zq_wc + Vector3(0, 0, zq_off),
+		zq_wc + Vector3(0, 1.0, -zq_off)))
+	# 霰弹甲伤按弹丸均摊（先复位：上面的雷已把这名精英的甲炸没了）
+	main.soldiers.reset_all()
+	main.guns.cur_id = "shotgun"
+	var zq_ea0: float = float(zq_elv.get("armor", 0.0))
+	if zq_ea0 > 0.0 and not zq_elv["dead"]:
+		main._on_hit_enemy("soldier", zq_el_i, zq_elv["pos"], 1.0, false)
+		var zq_per_pel: float = float(Guns.gun_by_id("shotgun").get("ad", 0.0)) / float(Guns.gun_by_id("shotgun").get("pellets", 1))
+		check("霰弹单颗弹丸甲伤 = 枪甲伤 ÷ 弹丸数", absf((zq_ea0 - float(zq_elv["armor"])) - zq_per_pel) < 0.01,
+			"Δarmor=%.2f zq_per_pel=%.2f" % [zq_ea0 - float(zq_elv["armor"]), zq_per_pel])
+	main.soldiers.reset_all()
+	# 刀不响枪声
+	main.guns.cur_id = "knife"
+	var zq_lis2: Dictionary = main.soldiers.soldiers[0]
+	zq_lis2["dead"] = false
+	zq_lis2["alert_t"] = 0.0
+	zq_lis2["state"] = "patrol"
+	zq_lis2["pos"] = main.player.pos + Vector3(0, 0, -15.0)
+	main._on_player_fired()
+	check("刀突刺不按枪声惊动 15 m 外的兵", float(zq_lis2["alert_t"]) <= 0.0)
+	main.guns._equip("primary")
+	main.soldiers.reset_all()
+	# 背包开着按 3 不用物资
+	main.loot.backpack.append(HDData.make_consumable("medkit"))
+	main.player.health = 50.0
+	main._open_inventory()
+	main._route_key(KEY_3)
+	check("背包开着：数字键不触发物资", main._using.is_empty())
+	main._close_inventory()
+	main.player.health = 100.0
+	# 同帧阵亡 + 撤离：只结算一次
+	var zq_raids_a: int = int(zq_STK.stats["raids"])
+	main._fail_raid("测试")
+	main._win_raid()
+	check("阵亡后同帧撤离不二次结算", int(zq_STK.stats["raids"]) == zq_raids_a + 1)
+	# 关窗 = 放弃结算
+	main.hud.hide_result()
+	main._start_mission({"primary": "pistol", "secondary": ""})
+	await frames(2)
+	var zq_deaths_a: int = int(zq_STK.stats["deaths"])
+	main._notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	check("局内关窗 = 放弃结算（记阵亡）", not main._raid_live and int(zq_STK.stats["deaths"]) == zq_deaths_a + 1)
+	# 暂停菜单：实战同键二次确认
+	main._start_mission({"primary": "pistol", "secondary": ""})
+	await frames(2)
+	main._raid_live = false   # 别让测试真丢装备
+	main.hud.show_menu()
+	main.hud._menu_open_ms = 0
+	var zq_t_before: float = main._raid_t
+	main.hud.menu_key(KEY_1)
+	check("暂停菜单按 1 一次：只亮确认，不重开", main.hud.menu_visible
+		and main.hud._menu_rows[0].text.begins_with("再按一次"))
+	main.hud.menu_key(KEY_1)
+	check("同键再按：执行（菜单收起）", not main.hud.menu_visible)
+	# 结算页刚出现时按 R 不秒开下一局
+	main._raid_live = true
+	main._fail_raid("测试")
+	var zq_rr := [0]
+	main.hud.result_restart.connect(func(): zq_rr[0] += 1, CONNECT_ONE_SHOT)
+	var zq_ev := InputEventKey.new()
+	zq_ev.pressed = true
+	zq_ev.keycode = KEY_R
+	main.hud._input(zq_ev)
+	check("结算页 0.8 s 内按 R 无效", zq_rr[0] == 0 and main.hud.result_visible)
+	main.hud.hide_result()
+	# 靶场：清掉上局 HUD 残留
+	main._enter_range()
+	await frames(2)
+	check("进靶场清局时与引导卡", main.hud._timer_label.text == "" and not main.hud._tut_panel.visible)
+	main._back_to_lobby()
+	main.lobby.hide_lobby()
+	check("投掷键文案是 7 不是 55", OS.get_keycode_string(int(HDData.THROW_KEYS["frag"])) == "7")
+	zq_STK.armor_buy_lv = 0
+	zq_STK.save()
 
 	print("[huodai] %s（失败 %d 项）" % ["ALL PASS" if fails == 0 else "FAILED", fails])
 	main.free()

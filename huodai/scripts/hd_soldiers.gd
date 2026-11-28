@@ -8,7 +8,7 @@ extends Node3D
 ## 契约（main.gd 装配）：build(world, player, audio) / update(dt, raid_active) /
 ## raycast / apply_hit / reset_all / alive_count / soldiers / player_hit / killed / all_dead。
 
-signal player_hit(dmg: float, from: Vector3)    # 敌弹命中玩家（main 接到 player.hit + 受击方向）
+signal player_hit(dmg: float, from: Vector3, pen: int)    # 敌弹命中玩家（main 接到 player.hit + 受击方向；pen = 该档敌人弹穿透）
 signal killed(info: Dictionary)  # {i, dist} 击杀播报（dist = 玩家到目标的水平距离）
 signal all_dead()                # 全灭（只发一次）
 signal dropped(items: Array, pos: Vector3)   # 搜刮者/首领阵亡掉落（main 摆到地上）
@@ -949,7 +949,7 @@ func _try_fire(s: Dictionary, dt: float, dist: float) -> void:
 		if tgt >= 0:
 			_npc_hit(tgt, dmg * HDData.NPC_DMG_MUL, int(s["slot"]))
 		else:
-			player_hit.emit(dmg, eye)
+			player_hit.emit(dmg, eye, int(td.get("pen", HDData.ENEMY_GUN_PEN)))
 
 
 # ================= 渲染：士兵模型（骨骼动画 / 胶囊兜底） =================

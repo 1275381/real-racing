@@ -175,7 +175,7 @@ const DAM_CONTAINERS := [
 
 ## 坝区巡逻点 7（建造计划 gameplay：全部 zone="dam"，∈[6,8]；坐标均为评审修正后值）
 const DAM_PATROLS := [
-	Vector2(-76.0, -86.0), Vector2(-48.0, -101.5), Vector2(-14.0, -99.0),
+	Vector2(-76.0, -86.0), Vector2(-48.0, -101.5), Vector2(-10.0, -102.0),   # 旧 (-14,-99) 落在集装箱堆场里 1.9 m（兵出生在箱子里）
 	Vector2(28.0, -86.0), Vector2(62.0, -77.0), Vector2(100.0, -85.0), Vector2(-30.0, -104.0),
 ]
 

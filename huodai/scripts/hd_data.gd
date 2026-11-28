@@ -213,7 +213,7 @@ const SPAWN_POINTS := [Vector3(-138.0, 0.0, 138.0), Vector3(10.0, 0.0, 140.0),
 const CONTRACT_DAILY := 3
 const CONTRACT_POOL := [
 	{"id": "boss1", "type": "kill_boss", "n": 1, "diff": "hard", "reward": 2600,
-		"title": "斩首行动", "desc": "击杀 1 名首领（军火商 / 坝区指挥官）"},
+		"title": "斩首行动", "desc": "击杀 1 名首领（每张图 2 名）"},
 	{"id": "kill5", "type": "kill", "n": 5, "diff": "easy", "reward": 900,
 		"title": "清场", "desc": "击杀 5 名敌人"},
 	{"id": "kill12", "type": "kill", "n": 12, "diff": "med", "reward": 1800,
@@ -225,7 +225,7 @@ const CONTRACT_POOL := [
 	{"id": "zcenter", "type": "zone", "zone": "center", "n": 3, "diff": "hard", "reward": 2200,
 		"title": "中心渗透", "desc": "在中心危险区搜索 3 个容器"},
 	{"id": "zdam", "type": "zone", "zone": "dam", "n": 4, "diff": "med", "reward": 1500,
-		"title": "坝区勘察", "desc": "在大坝带搜索 4 个容器"},
+		"title": "坝区勘察", "desc": "在大坝带（航天基地为北部控制区）搜索 4 个容器"},
 	{"id": "zmid", "type": "zone", "zone": "mid", "n": 4, "diff": "easy", "reward": 1000,
 		"title": "过渡带扫荡", "desc": "在过渡带搜索 4 个容器"},
 	{"id": "zwild", "type": "zone", "zone": "wild", "n": 4, "diff": "easy", "reward": 1000,
@@ -374,10 +374,12 @@ const CONTAINER_CLASS := {
 ## spread 散布倍率（越小越准）；dmg 伤害倍率；pause 射击间歇倍率；react 首发反应倍率
 const ENEMY_TIERS := {
 	# alv = 甲等级（2026-10-29 护甲机制）：玩家弹 pen 与之差查 PEN_COEF
-	"regular": {"name": "士兵", "hp": 100.0, "armor": 0.0, "alv": 0, "spread": 1.0, "dmg": 1.0, "pause": 1.0, "react": 1.0},
-	"elite": {"name": "精英", "hp": 100.0, "armor": 60.0, "alv": 4, "spread": 0.65, "dmg": 1.2, "pause": 0.8, "react": 0.7},
-	"boss": {"name": "首领", "hp": 260.0, "armor": 100.0, "alv": 5, "spread": 0.5, "dmg": 1.5, "pause": 0.65, "react": 0.5},
-	"scav": {"name": "搜刮者", "hp": 120.0, "armor": 40.0, "alv": 2, "spread": 0.8, "dmg": 1.1, "pause": 0.85, "react": 0.8},
+	# pen = 该档敌人子弹的穿透等级（2026-11 合理性检查：旧版全员固定 2 级弹——玩家穿
+	# 四级甲以上在甲碎之前入肉系数恒 0，插板续甲 = 对 AI 近乎无敌）
+	"regular": {"name": "士兵", "hp": 100.0, "armor": 0.0, "alv": 0, "spread": 1.0, "dmg": 1.0, "pause": 1.0, "react": 1.0, "pen": 3},
+	"elite": {"name": "精英", "hp": 100.0, "armor": 60.0, "alv": 4, "spread": 0.65, "dmg": 1.2, "pause": 0.8, "react": 0.7, "pen": 4},
+	"boss": {"name": "首领", "hp": 260.0, "armor": 100.0, "alv": 5, "spread": 0.5, "dmg": 1.5, "pause": 0.65, "react": 0.5, "pen": 5},
+	"scav": {"name": "搜刮者", "hp": 120.0, "armor": 40.0, "alv": 2, "spread": 0.8, "dmg": 1.1, "pause": 0.85, "react": 0.8, "pen": 3},
 }
 const ENEMY_ARMOR_ABSORB := 0.5   # 旧常数（保留兼容；新结算走 PEN_COEF+甲伤）
 const ENEMY_GUN_AD := 40.0        # 敌方枪械甲伤（打玩家甲的削甲量，三角洲 5.56 档）
@@ -442,7 +444,7 @@ const REPAIR_BASE_MIN := 400      # 枪价低于此（侦察手枪免费）按�
 const SUP_PRICE := 1200
 const SUP_HEAR_R := 20.0
 const SUP_DMG_MUL := 0.92
-const SUP_BLOCK := ["shotgun"]
+const SUP_BLOCK := ["shotgun", "asval"]   # 霰弹枪装不上；AS Val 自带一体消音器（再装一个只会白挨 ×0.92 伤害）
 
 ## ---- 第二张地图：航天基地（space；与零号大坝并存、出发可选、互不连通）----
 ## 方位沿用攻略罗盘语言换算到本工程坐标（北 = -Z 中控楼方向、南 = +Z 发射区、
@@ -555,15 +557,22 @@ static func roll_container(cls: String, zone: String) -> Dictionary:
 
 ## 品质下限 roll：分区权重里低于 min_r 的档位清零后重新归一（保险箱/首领掉落）
 static func roll_min(zone: String, min_r: int) -> Dictionary:
-	if min_r <= 0:
+	return roll_range(zone, min_r, 6)
+
+
+## 品质区间 roll：分区权重里 [min_r, max_r] 之外的档位清零后重新归一
+## （阵亡补给盒按敌人档位封顶：小兵一个盒子不能顶一整套装备）
+static func roll_range(zone: String, min_r: int, max_r: int) -> Dictionary:
+	if min_r <= 0 and max_r >= 6:
 		return roll_loot(zone)
 	var w: Array = (RARITY_W.get(zone, RARITY_W["mid"]) as Array).duplicate()
-	for i in mini(min_r, w.size()):
-		w[i] = 0
+	for i in w.size():
+		if i < min_r or i > max_r:
+			w[i] = 0
 	var total := 0
 	for x in w:
 		total += int(x)
-	var rid := min_r
+	var rid := clampi(min_r, 0, 6)
 	if total > 0:
 		var r := randi() % total
 		for i in w.size():

@@ -218,18 +218,24 @@ func add_container(pos: Vector3, cls: String) -> int:
 
 
 ## 阵亡补给盒（2026-11-01 用户定案）：小兵/首领阵亡原地生成，内含数件
-## 变卖物——普通/搜刮者 2 件、精英 3 件绿档+、首领 5 件紫档+
+## 变卖物——普通/搜刮者 2 件、精英 3 件绿档+、首领 5 件紫档+。
+## 品质封顶（2026-11 合理性检查）：爆率上调后盒子按分区权重 roll，中心区打死一个
+## 小兵期望 ₵6,400（≈1.2 套中档装备）——普通/搜刮者封顶蓝色、精英封顶紫色，
+## 首领不封顶（首领战本身就是高风险）
 func add_drop_box(pos: Vector3, tier: String) -> int:
 	var rolls := 2
 	var min_r := 0
+	var max_r := 2
 	if tier == "elite":
 		rolls = 3
 		min_r = 1
+		max_r = 3
 	elif tier == "boss":
 		rolls = 5
 		min_r = 3
+		max_r = 6
 	_make_container({"pos": pos, "zone": String(_world.zone_at(pos.x, pos.z)),
-			"cls": "dropbox", "dynamic": true, "rolls": rolls, "min_r": min_r})
+			"cls": "dropbox", "dynamic": true, "rolls": rolls, "min_r": min_r, "max_r": max_r})
 	return _containers.size() - 1
 
 
@@ -369,7 +375,8 @@ func _make_container(spot: Dictionary) -> void:
 		"boss": String(spot.get("boss", "")), "dynamic": bool(spot.get("dynamic", false)), "ob": ob,
 		"searched": false, "root": root, "lid_pivot": lid_pivot, "lamp": lamp,
 		"lamp_mat": lamp_mat, "open_t": 0.0, "phase": randf() * TAU,
-		"rolls": int(spot.get("rolls", 1)), "min_r": int(spot.get("min_r", -1))})
+		"rolls": int(spot.get("rolls", 1)), "min_r": int(spot.get("min_r", -1)),
+		"max_r": int(spot.get("max_r", 6))})
 
 
 ## 空投箱：橄榄绿军用箱 + 深色包角框 + 两道浅色捆扎带 + 侧面白色模板字块
@@ -579,8 +586,9 @@ func _open(i: int, player_pos: Vector3 = Vector3.INF) -> void:
 	# 2026-11-01 用户定案：小兵/首领阵亡出盒刷变卖物）
 	var rolls := int(c.get("rolls", 1))
 	var min_r := int(c.get("min_r", -1))
+	var max_r := int(c.get("max_r", 6))
 	for k in rolls:
-		var item: Dictionary = HDData.roll_min(zone, min_r) if min_r >= 0 \
+		var item: Dictionary = HDData.roll_range(zone, min_r, max_r) if min_r >= 0 \
 				else HDData.roll_container(cls, zone)
 		_give(item, drop_at)
 

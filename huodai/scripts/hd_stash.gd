@@ -397,8 +397,10 @@ func _load() -> void:
 			keycards[str(kid)] = clampi(_to_i(raw_kc[kid]), 0, HDData.KEY_STOCK_MAX)
 	# 镜体增高架（老档无字段 = 全空；真值归一化）
 	riser_fit = {}
-	armor_buy_lv = 0
-	risers_owned = false
+	# 开局护甲档 / 增高架买断态：旧版这里只清零不回读——每次重开游戏都把花钱买的
+	# 开局护甲（₵600/1,000/1,600）和增高架（₵1,200）丢了
+	armor_buy_lv = clampi(_to_i(d.get("armor_buy_lv", 0)), 0, 3)
+	risers_owned = bool(d.get("risers_owned", false))
 	var raw_riser := _to_dict(d.get("riser_fit", null))
 	for rk in raw_riser.keys():
 		if bool(raw_riser[rk]):
@@ -456,7 +458,8 @@ func _apply_defaults() -> void:
 
 ## 今日（自然日）尚未签到 = 可领
 func can_check_in() -> bool:
-	return daily_last != Time.get_date_string_from_system()
+	# 只认「日期往后走」：把系统时间来回拨不能反复领（ISO 日期字符串可直接比大小）
+	return Time.get_date_string_from_system() > daily_last
 
 
 ## 领取：可领则入账记日存盘返回金额；已领返回 0
@@ -628,7 +631,8 @@ func contract_def(id: String) -> Dictionary:
 ## 首次读取/隔日时滚动新合同并落盘；种子 = 日期字符串哈希的确定性 LCG。
 func daily_contracts() -> Array:
 	var today := Time.get_date_string_from_system()
-	if contracts_day == today and not contracts.is_empty():
+	# 系统时间往回拨（today < contracts_day）不重发：防来回拨日期刷同一组合同奖金
+	if (contracts_day == today or today < contracts_day) and not contracts.is_empty():
 		return contracts
 	var pool: Array = HDData.CONTRACT_POOL.duplicate()
 	var seed := today.hash()
@@ -1173,8 +1177,8 @@ func carried_value(lo: Dictionary) -> int:
 			var sid := str(scope_fit.get(gid, "iron"))
 			if sid != "iron" and owns_scope(sid):
 				sum += maxi(0, _to_i(Guns.scope_by_id(sid).get("price", 0)))
-		if sup_owned.has(gid):
-			sum += HDData.SUP_PRICE   # 拆下的消音器也随枪带着（随枪丢）
+			if sup_owned.has(gid):
+				sum += HDData.SUP_PRICE   # 拆下的消音器也随枪带着（随枪丢；侦察手枪永久不丢，不计）
 		sum += maxi(0, _to_i(ammo_inv.get(gid, 0))) \
 				* maxi(0, _to_i(HDData.AMMO_PRICE.get(gid, 0)))
 	return sum

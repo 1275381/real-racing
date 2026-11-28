@@ -553,13 +553,13 @@ func _initialize() -> void:
 			InputMap.action_erase_events(act_off)
 	main.stash.tutorial_done = true   # 摆拍不要首局引导卡遮左上角（新档默认会弹；stash 在 main 就绪后才有）
 	# 大厅卡片实物图（2026-10）：离屏拍的枪械缩略图要真出图（headless 不出图，跳过）
+	# 出发页已改 3D 大厅场景（不再挂枪卡缩略图）——到交易行枪械区验
 	if DisplayServer.get_name() != "headless":
-		var p_gid := str(main.stash.loadout.get("primary", "rifle"))
-		var p_key := "g|%s|%s|%s" % [p_gid, str(main.stash.scope_fit.get(p_gid, "iron")),
-				str(main.stash.suppressed(p_gid))]
-		var got := await wait_until(func(): return main.lobby._thumbs.cached(p_key) != null, 600)
-		check("大厅枪械实物图已出图（%s）" % p_gid, got)
-		await frames(120)   # 其余卡片的图排队拍完再截大厅
+		main.lobby.set_tab(2)
+		var got := await wait_until(func(): return not main.lobby._thumbs._cache.is_empty(), 900)
+		check("大厅枪械实物图已出图（交易行枪械卡）", got)
+		await frames(240)   # 其余卡片的图排队拍完再截大厅
+		main.lobby.set_tab(0)
 	shot("res://out/shot_lobby.png")
 
 	# ---- 大厅三页整页截图（三页签改造图证）：出发大厅 / 改枪台 / 交易行 ----
@@ -1211,13 +1211,15 @@ func _initialize() -> void:
 	var wpull_in := func() -> bool:
 		return main.guns._inspect_t > 0.0 \
 				and main.guns._inspect_t <= main.guns.WING_DUR * 0.9 - 0.15
+	# 帧数上限按 ~140 fps 机器放宽 3 倍（动画按秒走，旧上限 400 帧在高帧率机上
+	# 只有不到 3 s，检视还没走到尾翼段就判超时——同 2026-10 探头时序那条偶发失败）
 	check("探针尾翼段入场（wing_t≥0.45s 手越枪身上方）",
-			await wait_until(wpull_in, 400))
+			await wait_until(wpull_in, 1200))
 	await _wait_draw()
 	shot("res://out/shot_wingpull_1.png")
 	var wpull_1 := func() -> bool:
 		return main.guns._wing_ang >= main.guns.WING_PULL_DEG * 0.8
-	check("探针拉拽一（翼角过峰阈）", await wait_until(wpull_1, 120))
+	check("探针拉拽一（翼角过峰阈）", await wait_until(wpull_1, 400))
 	await _wait_draw()
 	shot("res://out/shot_wingpull_2.png")
 	var wpull_vly := func() -> bool:
@@ -1225,25 +1227,25 @@ func _initialize() -> void:
 				and main.guns._wing_vel > 0.0 \
 				and main.guns._wing_ang < -1.0
 	check("探针拉1回弹谷底（vel 翻正+翼角负过冲）",
-			await wait_until(wpull_vly, 180))
+			await wait_until(wpull_vly, 600))
 	await _wait_draw()
 	shot("res://out/shot_wingpull_3.png")
 	var wpull_2 := func() -> bool:
 		return main.guns._wing_pulls_done == 2 \
 				and main.guns._wing_ang >= main.guns.WING_PULL_DEG * 0.8
-	check("探针拉拽二（计数 2+翼角过阈）", await wait_until(wpull_2, 180))
+	check("探针拉拽二（计数 2+翼角过阈）", await wait_until(wpull_2, 600))
 	var wout_mid := func() -> bool:
 		return main.guns._inspect_t > 0.0 \
 				and main.guns._inspect_t <= main.guns._wing_extra() - 2.2
 	check("探针手离场中段（wing_t≥2.2s 沿枪身上方收回）",
-			await wait_until(wout_mid, 400))
+			await wait_until(wout_mid, 1200))
 	await _wait_draw()
 	shot("res://out/shot_wingpull_4.png")
 	var wout_end := func() -> bool:
 		return main.guns._inspect_t > 0.0 \
 				and main.guns._inspect_t <= main.guns._wing_extra() - 2.5
 	check("探针手离场终点（wing_t≥2.5s 门）",
-			await wait_until(wout_end, 400))
+			await wait_until(wout_end, 1200))
 	await frames(10)   # 越 WING_HIDE_T 2.55 手隐边界再拍：_5 定格手已隐+
 	await _wait_draw()   # 收枪回位起步（60fps≈wing_t 2.67，回位淡出 ~1/3）
 	shot("res://out/shot_wingpull_5.png")

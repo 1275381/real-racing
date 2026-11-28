@@ -58,7 +58,7 @@ const RAIL_H := 1.15             # 桥栏高
 ## 容器点位 55（zone 串 = zone_at 逐点核对；全部落地面 y=0——hd_loot 地面语义）
 const SPACE_CONTAINERS := [
 	# —— 核心区四室 + 总裁室 + 花园 + 院巷（center 21）——
-	{"p": Vector2(-24.0, -21.0), "z": "center"},   # 离心机室主机旁
+	{"p": Vector2(-20.5, -21.0), "z": "center"},   # 离心机室主机旁（旧 (-24,-21) 落在主机障碍里 1.7 m，搜不到）
 	{"p": Vector2(-28.0, -13.0), "z": "center"},   # 离心机室西北角
 	{"p": Vector2(-16.0, -27.0), "z": "center"},   # 离心机室东南角
 	{"p": Vector2(-22.0, 17.0), "z": "center"},    # 浮力室潜池东
@@ -103,7 +103,7 @@ const SPACE_CONTAINERS := [
 	{"p": Vector2(0.0, -82.0), "z": "dam"},        # 中控楼指挥厅
 	{"p": Vector2(-11.0, -86.0), "z": "dam"},      # 中控楼西侧室
 	# —— 宿舍/发射外围/廊道（mid 10）——
-	{"p": Vector2(-96.0, -89.0), "z": "mid"},      # 宿舍A楼内（西半间）
+	{"p": Vector2(-86.0, -91.0), "z": "mid"},      # 宿舍A楼内（东半间；西半间被隔墙封死、门在东侧，旧点位进不去）
 	{"p": Vector2(-87.0, -71.0), "z": "mid"},      # 宿舍B楼内（东半间）
 	{"p": Vector2(-66.0, -84.0), "z": "mid"},      # 宿舍C楼内（东半间）
 	{"p": Vector2(-90.0, -80.0), "z": "mid"},      # 宿舍中庭
@@ -122,7 +122,7 @@ const SPACE_CONTAINERS := [
 
 ## 巡逻点 32（zone 串 = zone_at 逐点核对；hd_soldiers 同 zone 过滤成路）
 const SPACE_PATROLS := [
-	{"p": Vector2(-24.0, -19.0), "z": "center"},   # 离心机室
+	{"p": Vector2(-24.0, -16.0), "z": "center"},   # 离心机室（旧 (-24,-19) 在主机障碍里）
 	{"p": Vector2(-22.0, 13.0), "z": "center"},    # 浮力室
 	{"p": Vector2(20.0, 20.0), "z": "center"},     # 蓝室
 	{"p": Vector2(22.0, -17.0), "z": "center"},    # 黑室

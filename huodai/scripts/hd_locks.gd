@@ -191,7 +191,7 @@ func update(_dt: float, player_pos: Vector3, pressed: bool) -> void:
 		if edge:
 			_open(str(def2["id"]), key_uid)
 	else:
-		prompt.emit("%s 上锁了 —— 需要 %s（局内容器旁可能刷 · 交易行③区有售）" % [
+		prompt.emit("%s 上锁了 —— 需要 %s（局内容器旁可能刷 · 交易行⑥区有售）" % [
 				str(def2["room"]), str(def2["key"])], 0.0)
 
 

@@ -825,8 +825,10 @@ func _gun_card_strip(gi: int, cur_idx: int) -> PanelContainer:
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.gui_input.connect(_on_deploy_row_input.bind(_deploy_page, cur_idx))
 	var vb := _card_vbox(card, 2)
-	vb.add_child(_mk_label(String(g.get("name", id2)), 13,
-			COL_TEXT if owned else _dim(0.5)))
+	var nl := _mk_label(String(g.get("name", id2)), 13, COL_TEXT if owned else _dim(0.5))
+	nl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS   # 长枪名（SCAR-H 战斗步枪等）
+	nl.custom_minimum_size = Vector2(40, 0)                        # 不再把整排卡撑出屏
+	vb.add_child(nl)
 	var thumb := _gun_thumb(id2, 40, not owned)
 	thumb.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vb.add_child(thumb)
@@ -880,11 +882,21 @@ func _dock_panel() -> PanelContainer:
 	info.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.add_child(info)
-	# 本局情报（原情报卡整卡并入面板组，出发前就知道这局会发生什么）
+	# 本局情报（原情报卡整卡并入面板组，出发前就知道这局会发生什么）。
+	# 按所选地图出字、数字全取常量（2026-11 合理性检查：旧版写死「大坝」——选航天
+	# 基地也这么写；「12:00/10:00」是开局后经过时间，HUD 却是倒计时，读起来对不上）
+	var space := map_key() == "space"
+	var ext_names: Array = ["中控楼北 / 宿舍停车场", "观景坪", "绝密通道 / 试车场尾门"] if space \
+			else ["主撤离 / 隧道撤离", "大坝撤离", "付费 / 拉闸"]   # 与 HDWorld.extract_defs 同名
+	var bnames: Array = []
+	for bd in (HDData.SPACE_BOSSES if space else HDData.BOSSES):
+		bnames.append(str(bd.get("name", "首领")))
 	for ln in [
-		["撤离", "主撤离常开 · 大坝 12:00 后 · 付费/拉闸随机"],
-		["10:00", "空投（红烟标记）· 守军增援赶来"],
-		["对手", "搜刮者 2 队 × 3 人 · 首领 ×2"],
+		["撤离", "%s常开 · %s开局 %d 分钟后开放 · %s随机" % [ext_names[0], ext_names[1],
+				int(HDData.DAM_OPEN_T / 60.0), ext_names[2]]],
+		["空投", "开局第 %d 分钟 · 红烟标记 · 守军增援赶来" % int(HDData.AIRDROP_T / 60.0)],
+		["对手", "搜刮者 %d 队 × %d 人 · 首领：%s" % [HDData.SCAV_SQUADS, HDData.SCAV_SIZE,
+				" / ".join(PackedStringArray(bnames))]],
 	]:
 		var hb := HBoxContainer.new()
 		hb.add_theme_constant_override("separation", 8)
@@ -1966,11 +1978,18 @@ func _render_market(pg: VBoxContainer) -> void:
 			mhb.add_child(_mk_market_buy_btn(0, i))
 		grid.add_child(mrow)
 
-	# 右列：② 瞄具区 + ③ 极致备弹区 + ⑤ M14 配件
+	# 右列：② 瞄具区 + ③ 极致备弹区 + ⑤ 专属配件 + ⑥ 投掷物/钥匙卡——包滚动容器
+	# （2026-11 合理性检查：右列新档就要 829 px、全拥有 1069 px，超出 1440×810 的
+	# 可用高度，把 ④ 仓库条、提示行和底栏「G 靶场」一起挤出屏幕）
+	var rscroll := ScrollContainer.new()
+	rscroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rscroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	cols.add_child(rscroll)
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right.add_theme_constant_override("separation", 6)
-	cols.add_child(right)
+	rscroll.add_child(right)
 
 	# ② 瞄具区：机瞄行默认拥有仅展示；五镜已拥有置灰 / 未拥有「购买」
 	right.add_child(_mk_sec_title(1, "② 瞄具 · %d 档（多枪通用 · 单持）" % entries.size()))
@@ -2131,7 +2150,7 @@ func _render_market(pg: VBoxContainer) -> void:
 				COL_ACCENT if skfit != "none" else COL_TEXT)
 		sklbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		skrow.add_child(sklbl)
-		var skbtn := _mk_btn("N 换装 ▸", 13)
+		var skbtn := _mk_btn("换装 ▸", 13)   # N 是换弹种键，皮肤没有快捷键
 		_style_btn(skbtn, false, COL_ACCENT, 10)
 		skbtn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		skbtn.pressed.connect(_cycle_skin_for.bind(ammo_id))
@@ -2238,7 +2257,7 @@ func _render_market(pg: VBoxContainer) -> void:
 		var td: Dictionary = HDData.THROWABLES[tk]
 		var tb := _mk_btn("%s ₵%s · %d/%d（局内 %s）" % [str(td["name"]), _fmt(_to_int(td["price"])),
 				_stash.throwables_of(tk), _to_int(td["max"]),
-				str(HDData.THROW_KEYS[tk]).trim_prefix("KEY_")], 13)
+				OS.get_keycode_string(int(HDData.THROW_KEYS[tk]))], 13)
 		_style_btn(tb, false, COL_OK if _stash.throwables_of(tk) > 0 else _dim(0.5), 8)
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -2246,7 +2265,7 @@ func _render_market(pg: VBoxContainer) -> void:
 		tb.pressed.connect(func():
 			if _stash.buy_throwable(kind0):
 				show_hint("已购 %s ×1 —— 局内按 %s 投掷" % [str(HDData.THROWABLES[kind0]["name"]),
-						str(HDData.THROW_KEYS[kind0]).trim_prefix("KEY_")])
+						OS.get_keycode_string(int(HDData.THROW_KEYS[kind0]))])   # 旧版 str(KEY_7) 是数字 55，显示「局内按 55」
 			else:
 				var td2: Dictionary = HDData.THROWABLES[kind0]
 				show_hint("买不了：%s（满 %d 件或现金不足 ₵%s）" % [str(td2["name"]),
@@ -2275,8 +2294,8 @@ func _render_market(pg: VBoxContainer) -> void:
 	# 起始护甲行（2026-10-29 护甲机制）：1-3 级 ₵600/1000/1600 递进购买
 	# （买高档自动替换低档），开局自动穿满耐久；4-6 级只局内出
 	var amarow := HBoxContainer.new()
-	arow.add_theme_constant_override("separation", 6)
-	arow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	amarow.add_theme_constant_override("separation", 6)   # 旧版误写成 arow（改到购弹行上）
+	amarow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	av.add_child(amarow)
 	var anames := {1: "一级甲", 2: "二级甲", 3: "三级甲"}
 	var aprices := {1: 600, 2: 1000, 3: 1600}

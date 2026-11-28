@@ -324,8 +324,8 @@ func hit(dmg: float, ad := 0.0, pen := 2) -> void:
 		var armor_dmg := maxf(0.0, ad)
 		if armor <= armor_dmg:
 			var ratio := armor / maxf(armor_dmg, 0.01)
-			armor = 0.0
-			armor_lv = 0
+			armor = 0.0   # 碎甲：耐久清零但甲等级保留（armor>0 才走护甲分支）——旧版顺手把
+			              # armor_lv 归 0，armor_max 跟着变 0，之后护甲板永远「护甲已满」插不上
 			dmg = dmg * coef * ratio + dmg * (1.0 - ratio)
 		else:
 			armor -= armor_dmg
