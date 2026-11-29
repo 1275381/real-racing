@@ -816,6 +816,17 @@ func _run() -> void:
 	var sd_a: Node = (pk_ga["holder"] as Node3D) \
 			.find_child("stock_default", true, false)
 	var bl_off: bool = OS.get_environment("HD_NO_BL") != ""
+	# 刀2 卸下回归基线（2026-11-28）：GLB 路径记 unibody surface0 albedo、
+	# 程序化路径记 stock_default 首件材质 albedo——卸皮后逐一比对「原色」
+	var base_alb := Color()
+	if uni_ga != null and uni_ga.mesh != null \
+			and uni_ga.mesh.get_surface_count() > 0:
+		var bm_a := uni_ga.mesh.surface_get_material(0) as StandardMaterial3D
+		if bm_a == null and uni_ga.mesh is PrimitiveMesh:
+			bm_a = (uni_ga.mesh as PrimitiveMesh).material \
+					as StandardMaterial3D
+		if bm_a != null:
+			base_alb = bm_a.albedo_color
 	check("未装配无专属托（stock_mkgin 缺 + 托尾原长 + 原托在位）",
 			pk_ga.get("stock_skin", null) == null
 			and main.guns._stock_skin == null
@@ -852,6 +863,107 @@ func _run() -> void:
 					.find_child("stock_default", true, false) == null
 			and pk_gb.get("engine", null) != null,
 			"tail=%.3f" % tail_b)
+	# b2. 刀2 材质跟随 → R7 改钉 → R8 验收①再改（2026-11-29 第 2 轮「流
+	#     光态破链」判废 R7 全态钉档）：flow_vid=抽奖流光变体（paint
+	#     variant 标记 true）——托主涂面（楔梁 beam_wedge surface0=paint_m
+	#     实例）恢复五参跟变体色（albedo/em/glow/metal/rough 同源）；流光
+	#     条（beam_glow_l surface0）emission 跟装配变体 em；且无晶体签名
+	#     （流光不走透明分支）。本体态钉档由 b4 断言
+	var fp_b: Dictionary = main.stash.skin_paint_of("mk4")
+	var wedge_b := st_gb.find_child("beam_wedge", true, false) as MeshInstance3D
+	var wm_b: StandardMaterial3D = null
+	if wedge_b != null and wedge_b.mesh != null \
+			and wedge_b.mesh.get_surface_count() > 0:
+		wm_b = wedge_b.mesh.surface_get_material(0) as StandardMaterial3D
+	check("专属托主涂面跟随流光变体（albedo/em/glow/metal/rough 五参同源）",
+			wm_b != null and fp_b.has("albedo")
+			and bool(fp_b.get("variant", false))
+			and wm_b.albedo_color.is_equal_approx(fp_b["albedo"])
+			and wm_b.emission.is_equal_approx(fp_b["em"])
+			and absf(wm_b.emission_energy_multiplier
+					- float(fp_b["glow"])) < 0.01
+			and absf(wm_b.metallic - float(fp_b["metallic"])) < 0.01
+			and absf(wm_b.roughness - float(fp_b["rough"])) < 0.01
+			and wm_b.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED)
+	var glow_b := st_gb.find_child("beam_glow_l", true, false) as MeshInstance3D
+	var gm_b: StandardMaterial3D = null
+	if glow_b != null and glow_b.mesh != null \
+			and glow_b.mesh.get_surface_count() > 0:
+		gm_b = glow_b.mesh.surface_get_material(0) as StandardMaterial3D
+	check("专属托流光条 em 跟装配变体（点缀光带语言保留）",
+			gm_b != null and fp_b.has("em")
+			and gm_b.emission.is_equal_approx(fp_b["em"]))
+	# b3. 刀2 换装重建链（2026-11-28）：流光↔流光同枪换装配变体——布尔态
+	#     （diamond/stock_skin）全不变，enter 重建条件补 _skin_key 指纹比
+	#     对；换装后主涂面跟新变体色、流光条 em 跟新变体（旧档不重建→托
+	#     挂旧色，即 shot_skin_variant_a/b 两张同色旧案）
+	var flow_vid2 := ""
+	var em1 := Color.html(str((main.stash.skin_var[flow_vid]["paint"]
+			as Dictionary)["em"]))
+	var alb1 := Color.html(str((main.stash.skin_var[flow_vid]["paint"]
+			as Dictionary)["albedo"]))
+	for vid_2 in main.stash.skin_var.keys():
+		var pt_2: Dictionary = main.stash.skin_var[vid_2]["paint"] as Dictionary
+		if str(main.stash.skin_var[vid_2].get("base", "")) == "mk4_speed" \
+				and str(vid_2) != flow_vid \
+				and not bool(pt_2.get("diamond", false)) \
+				and not Color.html(str(pt_2["em"])).is_equal_approx(em1):
+			flow_vid2 = str(vid_2)
+			break
+	check("第二枚异色流光变体在池（换装重建样本）", flow_vid2 != "")
+	if flow_vid2 != "":
+		main.stash.equip_skin("mk4", flow_vid2)
+		main.guns.enter({"primary": "mk4", "secondary": "pistol"})
+		await frames(4)
+		var st_b3: Node3D = main.guns._guns["primary"].get("stock_skin", null)
+		var wedge_b3 := st_b3.find_child("beam_wedge", true, false) \
+				as MeshInstance3D if st_b3 != null else null
+		var glow_b3 := st_b3.find_child("beam_glow_l", true, false) \
+				as MeshInstance3D if st_b3 != null else null
+		var fp_b3: Dictionary = main.stash.skin_paint_of("mk4")
+		var wm_b3: StandardMaterial3D = null
+		if wedge_b3 != null and wedge_b3.mesh != null \
+				and wedge_b3.mesh.get_surface_count() > 0:
+			wm_b3 = wedge_b3.mesh.surface_get_material(0) \
+					as StandardMaterial3D
+		var gm_b3: StandardMaterial3D = null
+		if glow_b3 != null and glow_b3.mesh != null \
+				and glow_b3.mesh.get_surface_count() > 0:
+			gm_b3 = glow_b3.mesh.surface_get_material(0) \
+					as StandardMaterial3D
+		check("流光↔流光换装后托材质跟新变体（_skin_key 重建链生效）",
+				st_b3 != null and wm_b3 != null and gm_b3 != null
+				and fp_b3.has("albedo")
+				and wm_b3.albedo_color.is_equal_approx(fp_b3["albedo"])
+				and not wm_b3.albedo_color.is_equal_approx(alb1)
+				and gm_b3.emission.is_equal_approx(fp_b3["em"]))
+	# b4. R8 验收①本体态钉档（2026-11-29）：换装系列本体 mk4_speed（表
+	#     内 paint 无 variant 标记）——托主涂面钉官方粉白提亮档（R8②
+	#     0.97/0.905/0.955）、emission 关，不吃 base paint 银蓝（第 1 轮
+	#     验收定案保留）。系列本体不入抽奖库（roll_skin 只入库变体 vid）
+	#     ——先拥有再装配（照 probe 段幂等防重先例）
+	if not main.stash.skins_owned.has("mk4_speed"):
+		main.stash.skins_owned.append("mk4_speed")
+	main.stash.equip_skin("mk4", "mk4_speed")
+	main.guns.enter({"primary": "mk4", "secondary": "pistol"})
+	await frames(4)
+	var st_b4: Node3D = main.guns._guns["primary"].get("stock_skin", null)
+	var wedge_b4 := st_b4.find_child("beam_wedge", true, false) \
+			as MeshInstance3D if st_b4 != null else null
+	var fb_b4: Dictionary = main.stash.skin_paint_of("mk4")
+	var wm_b4: StandardMaterial3D = null
+	if wedge_b4 != null and wedge_b4.mesh != null \
+			and wedge_b4.mesh.get_surface_count() > 0:
+		wm_b4 = wedge_b4.mesh.surface_get_material(0) as StandardMaterial3D
+	check("专属托本体态主涂粉白钉档（不跟 base paint 银蓝+变体标记 false）",
+			st_b4 != null and wm_b4 != null
+			and fb_b4.has("albedo")
+			and not bool(fb_b4.get("variant", false))
+			and wm_b4.albedo_color.is_equal_approx(Color(0.97, 0.905, 0.955))
+			and not wm_b4.albedo_color.is_equal_approx(
+					fb_b4["albedo"])
+			and not wm_b4.emission_enabled
+			and wm_b4.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED)
 	# c. 卸下恢复（provider 归 false → enter 重建链回默认托）
 	main.stash.equip_skin("mk4", "none")
 	check("stock_skin_provider 归属判定（none → false）",
@@ -865,6 +977,16 @@ func _run() -> void:
 			if uni_gc != null and uni_gc.mesh != null else -1.0
 	var sd_c: Node = (pk_gc["holder"] as Node3D) \
 			.find_child("stock_default", true, false)
+	# 刀2 卸下原色回归（GLB 路径：unibody surface0 albedo==进场基线）
+	var alb_c := Color()
+	if uni_gc != null and uni_gc.mesh != null \
+			and uni_gc.mesh.get_surface_count() > 0:
+		var bm_c := uni_gc.mesh.surface_get_material(0) as StandardMaterial3D
+		if bm_c == null and uni_gc.mesh is PrimitiveMesh:
+			bm_c = (uni_gc.mesh as PrimitiveMesh).material \
+					as StandardMaterial3D
+		if bm_c != null:
+			alb_c = bm_c.albedo_color
 	check("卸下恢复原托（stock_mkgin 移除 + 托尾回原长 + stock_default 回归）",
 			pk_gc.get("stock_skin", null) == null
 			and main.guns._stock_skin == null
@@ -872,6 +994,8 @@ func _run() -> void:
 			and ((bl_off and sd_c != null and (sd_c as Node3D).visible)
 					or not bl_off),
 			"tail=%.3f" % tail_c)
+	check("卸下回原色（unibody albedo==未装配基线——重涂快照不残留）",
+			base_alb != Color() and alb_c.is_equal_approx(base_alb))
 	# d. 钻石典藏变体同触发改模（2d 段留存 dia_vid——provider 只认 mk4_speed
 	#    base，变体档位不分裂托形）
 	main.stash.equip_skin("mk4", dia_vid)
@@ -882,10 +1006,58 @@ func _run() -> void:
 			pk_gd.get("stock_skin", null) != null
 			and pk_gd.get("diamond", null) != null
 			and bool(main.guns.stock_skin_provider.call("mk4")))
+	# d2. 刀2 钻石晶体托（2026-11-28）：stock_mkgin 整托晶体化——全 9 材质
+	#     ALPHA 透明+albedo α≈0.58 冰蓝+清漆 1.0+rim ≥1.9+metal 钳 ≤0.12+
+	#     rough 0.06（与整枪钻石蒙皮 diamond 分支逐参同值）；albedo/em 与
+	#     装配钻石变体 paint 同源
+	var fp_d: Dictionary = main.stash.skin_paint_of("mk4")
+	var st_gd: Node3D = pk_gd.get("stock_skin", null)
+	var mats_d := {}
+	var wm_d: StandardMaterial3D = null
+	if st_gd != null:
+		for mi_d2 in st_gd.find_children("*", "MeshInstance3D", true, false):
+			var mm_d2: MeshInstance3D = mi_d2
+			if mm_d2.mesh == null:
+				continue
+			for si_d2 in mm_d2.mesh.get_surface_count():
+				var sm_d2 := mm_d2.mesh.surface_get_material(si_d2) \
+						as StandardMaterial3D
+				if sm_d2 == null:
+					continue
+				mats_d[sm_d2] = true
+				if sm_d2.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA \
+						and absf(sm_d2.albedo_color.a - 0.58) < 0.02 \
+						and sm_d2.clearcoat_enabled \
+						and absf(sm_d2.clearcoat - 1.0) < 0.01 \
+						and sm_d2.rim >= 1.9 \
+						and sm_d2.metallic <= 0.12 + 1e-4 \
+						and absf(sm_d2.roughness
+								- float(fp_d.get("rough", 0.06))) < 0.01:
+					mats_d[sm_d2] = "ok"
+		var wedge_d := st_gd.find_child("beam_wedge", true, false) \
+				as MeshInstance3D
+		if wedge_d != null and wedge_d.mesh != null \
+				and wedge_d.mesh.get_surface_count() > 0:
+			wm_d = wedge_d.mesh.surface_get_material(0) as StandardMaterial3D
+	var dia_ok := 0
+	for v_d in mats_d.values():
+		if str(v_d) == "ok":
+			dia_ok += 1
+	check("专属托钻石晶体化（全 9 材质 ALPHA+α0.58+清漆+rim+metal 钳）",
+			dia_ok >= 9, "crystal=%d/9" % dia_ok)
+	check("托钻石 albedo/em 同源（主链 diamond 分支同参·冰蓝档）",
+			wm_d != null and fp_d.has("albedo")
+			and wm_d.albedo_color.is_equal_approx(fp_d["albedo"])
+			and wm_d.emission.is_equal_approx(fp_d["em"]))
 	# e. 程序化枪身路径命名契约（HD_NO_BL=1 强制程序化枪身——stock_default
 	#    节点三态：未装可见 / 装被摘 / 卸回归；照 2e-e 拆旧挂新链，
 	#    _equip 直调早退不改可见性——新 holder 默认可见，探针同款）
 	OS.set_environment("HD_NO_BL", "1")
+	# 刀2 原色比对需分件态（HD_NO_MERGE=1）：merge 会把 stock_default 托件
+	# 收进 unibody 单网格、组壳只剩空节点无材质可比——分件态托件自带
+	# PrimitiveMesh 材质，三态装配/卸下各自全新构建零共享，基线才可比
+	OS.set_environment("HD_NO_MERGE", "1")
+	var sd_alb0 := Color()   # 程序化路径原托原色（刀2 卸下回归比对基线）
 	for pass_e in 3:
 		main.stash.equip_skin("mk4", flow_vid if pass_e == 1 else "none")
 		var oe_e: Dictionary = main.guns._guns["primary"]
@@ -903,13 +1075,47 @@ func _run() -> void:
 		if pass_e == 0:
 			check("程序化路径·未装配 stock_default 可见（命名契约）",
 					sd_e != null and (sd_e as Node3D).visible and not has_st)
+			if sd_e != null:
+				for mi_e0 in (sd_e as Node3D) \
+						.find_children("*", "MeshInstance3D", true, false):
+					var mm_e0: MeshInstance3D = mi_e0
+					if mm_e0.mesh == null \
+							or mm_e0.mesh.get_surface_count() == 0:
+						continue
+					var sm_e0 := mm_e0.mesh.surface_get_material(0) \
+							as StandardMaterial3D
+					if sm_e0 == null and mm_e0.mesh is PrimitiveMesh:
+						sm_e0 = (mm_e0.mesh as PrimitiveMesh).material \
+								as StandardMaterial3D
+					if sm_e0 != null:
+						sd_alb0 = sm_e0.albedo_color
+						break
 		elif pass_e == 1:
 			check("程序化路径·装配专属托 stock_default 摘除+stock_mkgin 在位",
 					sd_e == null and has_st)
 		else:
+			var alb_e2 := Color()
+			if sd_e != null:
+				for mi_e2 in (sd_e as Node3D) \
+						.find_children("*", "MeshInstance3D", true, false):
+					var mm_e2: MeshInstance3D = mi_e2
+					if mm_e2.mesh == null \
+							or mm_e2.mesh.get_surface_count() == 0:
+						continue
+					var sm_e2 := mm_e2.mesh.surface_get_material(0) \
+							as StandardMaterial3D
+					if sm_e2 == null and mm_e2.mesh is PrimitiveMesh:
+						sm_e2 = (mm_e2.mesh as PrimitiveMesh).material \
+								as StandardMaterial3D
+					if sm_e2 != null:
+						alb_e2 = sm_e2.albedo_color
+						break
 			check("程序化路径·卸下恢复 stock_default 回归可见",
 					sd_e != null and (sd_e as Node3D).visible and not has_st)
+			check("程序化路径·卸下回原色（stock_default albedo==基线）",
+					sd_alb0 != Color() and alb_e2.is_equal_approx(sd_alb0))
 	OS.set_environment("HD_NO_BL", "")   # 还原写实枪模路径
+	OS.set_environment("HD_NO_MERGE", "")   # 还原合体态
 	var oe_r: Dictionary = main.guns._guns["primary"]
 	(oe_r["holder"] as Node3D).visible = false
 	(oe_r["holder"] as Node3D).queue_free()

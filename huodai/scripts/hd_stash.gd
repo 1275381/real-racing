@@ -1050,6 +1050,11 @@ func skin_paint_of(gun_id: String) -> Dictionary:
 			# _apply_skin_paint 按此分流透明晶体分支）
 			"diamond": bool(pt.get("diamond", false)),
 			"alpha": float(pt.get("alpha", 1.0)),
+			# 抽奖变体标记（R8 验收①2026-11-29：专属托 paint_m「仅流光变体
+			# 态跟色、本体态钉官方粉白」的分流依据——skin_var 出的变体 true；
+			# 表内固定 paint 兜底分支（系列本体 mk4_speed）无此键=false。
+			# 加键不改既有消费方：_apply_skin_paint/_skin_key 只读各自字段）
+			"variant": true,
 		}
 	var sk := Guns.skin_by_id(fit)
 	if sk.is_empty() or str(sk.get("gun", "")) != gun_id:

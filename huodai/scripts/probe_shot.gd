@@ -470,13 +470,13 @@ func _remount_primary() -> void:
 ## sync 的位姿，直接摆枪架：绕 Y 转近 90° 枪身侧面对镜、拉近下移让握把/
 ## 枪托段占画面主体；ads 归零防开镜摆位/覆盖层干扰；xoff 枪架横向偏置
 ## ——件体特写把配件段推到画面中心用，默认 0.10 = 原肩射侧视位）
-func _pose_side(dist: float, lift: float, xoff := 0.10) -> void:
+func _pose_side(dist: float, lift: float, xoff := 0.10, yaw := -78.0) -> void:
 	var g: Dictionary = _m.guns._cur_gun()
 	var h: Node3D = g["holder"]
 	_m.guns._ads = 0.0
 	_m.player.ads = 0.0
 	h.position = Vector3(xoff, lift, -dist)
-	h.rotation_degrees = Vector3(5, -78, 0)
+	h.rotation_degrees = Vector3(5, yaw, 0)
 
 ## 墙钟看门狗（2026-10-18 10:04 卡死案）：探针健康全程 ≈92s，超过
 ## WATCHDOG_SEC 仍未收尾即认定卡死——打诊断行、还原存档、quit(1)。
@@ -1393,11 +1393,24 @@ func _initialize() -> void:
 	await frames(2)
 	shot("res://out/shot_stock_default.png")
 	main.set_process(true)
+	# 刀2（2026-11-28 材质跟随三图证；R5 两态可辨差改拍装态；R8 验收①流
+	# 光变体态托主涂跟变体色恢复+本体态粉白钉档）：优先挑流光变体（非
+	# diamond）——装配态四图 = 原厂对照 shot_stock_default（已有）+ 本体
+	# 态专属托 shot_stock_mkgin/mkgin_close（托主涂粉白提亮档对标官方
+	# crop_ref02_stock）+ 流光态 shot_stock_flow（主涂跟变体随机流光色）
+	# + 钻石晶体 shot_stock_diamond
 	var ss_vid := ""
 	for vid_s in main.stash.skin_var.keys():
-		if str(main.stash.skin_var[vid_s].get("base", "")) == "mk4_speed":
+		var pt_s: Dictionary = main.stash.skin_var[vid_s]["paint"] as Dictionary
+		if str(main.stash.skin_var[vid_s].get("base", "")) == "mk4_speed" \
+				and not bool(pt_s.get("diamond", false)):
 			ss_vid = str(vid_s)
 			break
+	if ss_vid == "":
+		for vid_s in main.stash.skin_var.keys():
+			if str(main.stash.skin_var[vid_s].get("base", "")) == "mk4_speed":
+				ss_vid = str(vid_s)
+				break
 	if ss_vid == "":
 		main.stash.cash = 99999
 		var rr_ss: Dictionary = main.stash.roll_skin("mk4_speed")
@@ -1408,16 +1421,159 @@ func _initialize() -> void:
 	await frames(6)
 	check("探针专属托在位（stock_mkgin 挂载）",
 			main.guns._guns["primary"].get("stock_skin", null) != null)
+	# R8 验收①断言（2026-11-29 流光态破链修复）：装配的是抽奖流光变体
+	# （ss_vid 非 diamond，paint variant 标记 true）——托主涂面（beam_wedge
+	# surface0）恢复跟变体色（albedo/em 同源、emission 开），本体态钉档由
+	# 下方 mk4_speed 段断言；流光条（beam_glow_l surface0）em 跟变体 em
+	var fp_ss: Dictionary = main.stash.skin_paint_of("mk4")
+	var st_ss: Node3D = main.guns._guns["primary"].get("stock_skin", null)
+	var wm_ss: StandardMaterial3D = null
+	if st_ss != null:
+		var wg_ss := st_ss.find_child("beam_wedge", true, false) \
+				as MeshInstance3D
+		if wg_ss != null and wg_ss.mesh != null \
+				and wg_ss.mesh.get_surface_count() > 0:
+			wm_ss = wg_ss.mesh.surface_get_material(0) as StandardMaterial3D
+	check("探针流光态托主涂面跟变体色（albedo/em 同源·variant 标记）",
+			wm_ss != null and fp_ss.has("albedo")
+			and bool(fp_ss.get("variant", false))
+			and wm_ss.albedo_color.is_equal_approx(fp_ss["albedo"])
+			and wm_ss.emission.is_equal_approx(fp_ss["em"])
+			and wm_ss.emission_enabled
+			and wm_ss.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED)
+	var gl_ss := st_ss.find_child("beam_glow_l", true, false) as MeshInstance3D \
+			if st_ss != null else null
+	var gm_ss: StandardMaterial3D = null
+	if gl_ss != null and gl_ss.mesh != null \
+			and gl_ss.mesh.get_surface_count() > 0:
+		gm_ss = gl_ss.mesh.surface_get_material(0) as StandardMaterial3D
+	check("探针托流光条 em 跟装配变体（点缀光带语言保留）",
+			gm_ss != null and fp_ss.has("em")
+			and gm_ss.emission.is_equal_approx(fp_ss["em"]))
+	# R5 两态可辨差 → R8 改拍口径（验收①变体态跟色恢复+本体态钉档）：
+	#      流光图证先拍（变体态：托主涂跟变体随机流光色），随后换装系列
+	#      本体 mk4_speed 拍专属托主图证（托主涂粉白提亮档对标官方
+	#      crop_ref02_stock——两态色相可辨差）
+	main.set_process(false)
+	main.hud.visible = false
+	_pose_side(0.45, 0.02, 0.08, -30.0)
+	await frames(2)
+	shot("res://out/shot_stock_flow.png")
+	# 系列本体 mk4_speed 不入 skins_owned（gacha 只入库变体）——冷启动先
+	# 拥有再装配（幂等防重复，照 scopes_owned 1536 行先例）
+	if not main.stash.skins_owned.has("mk4_speed"):
+		main.stash.skins_owned.append("mk4_speed")
+	main.stash.equip_skin("mk4", "mk4_speed")
+	_remount_primary()
+	await frames(6)
+	check("探针系列本体态专属托在位（mk4_speed base 挂载）",
+			main.guns._guns["primary"].get("stock_skin", null) != null)
+	var fb_ss: Dictionary = main.stash.skin_paint_of("mk4")
+	st_ss = main.guns._guns["primary"].get("stock_skin", null)   # 换装重建链
+	# 换了新托节点（_remount_primary queue_free 旧 holder）——旧引用已 freed
+	# （==null 语义），材质断言必须取重建后的新 stock_mkgin
+	var wb_ss := st_ss.find_child("beam_wedge", true, false) as MeshInstance3D \
+			if st_ss != null else null
+	var mb_ss: StandardMaterial3D = null
+	if wb_ss != null and wb_ss.mesh != null \
+			and wb_ss.mesh.get_surface_count() > 0:
+		mb_ss = wb_ss.mesh.surface_get_material(0) as StandardMaterial3D
+	check("探针本体态托主涂面粉白钉档（对标官方 crop_ref02_stock 粉白系）",
+			fb_ss.has("albedo")
+			and not bool(fb_ss.get("diamond", false))
+			and not bool(fb_ss.get("variant", false))
+			and mb_ss != null
+			and mb_ss.albedo_color.is_equal_approx(Color(0.97, 0.905, 0.955))
+			and not mb_ss.emission_enabled)
 	main.set_process(false)
 	main.hud.visible = false
 	_pose_side(0.46, -0.10)
 	await frames(2)
 	shot("res://out/shot_stock_mkgin.png")
-	_pose_side(0.30, 0.02, 0.16)   # 托段件体特写（fov75 下满幅 ~1/3+，照 skel_stock 档）
+	# 托段件体特写（fov75 下满幅 ~1/3+，照 skel_stock 档）——R4 改后侧
+	# 四分之一机位（yaw -30° 后侧四分之一）：crop_ref02/03 官方对照图均为后侧机位，
+	# 旧 -78° 侧视里肩垫 rear 面近全侧角读不出竖向防滑槽纹/阻尼杆托底
+	# 落差，判读口径与官方图对齐
+	_pose_side(0.45, 0.02, 0.08, -30.0)
 	await frames(2)
 	shot("res://out/shot_stock_mkgin_close.png")
+	# ---- 簧段近景证图（R20 机位未对准簧段——R21 验收①「画框只含梁
+	#      顶/铬带——重调近景机位对准避震簧段重出证图」）：摆枪架协议
+	#      估框改 **world 级对准**——取簧管网格 AABB 心的全局坐标
+	#      （coil 节点 mesh 即托局部坐标、position 零偏），相机沿现视线
+	#      回撤 0.19m、**纯数学 Basis.looking_at 构造朝向**（不走
+	#      Node3D.look_at——同帧 global_transform 赋值后全局位懒传播会
+	#      读旧位致 6° 偏瞄，headless 实证）、fov 35 近景满幅（1.6mm 簧
+	#      丝/2.05mm 螺距近景读清晰圈线，判读口径=官方棚拍簧丝清晰度
+	#      档）；拍后还原相机全变换+fov（玩家件相机共享，后续段照旧）；
+	#      headless 照旧跳存图只过断言链
+	var st_sp: Node3D = main.guns._guns["primary"].get("stock_skin", null)
+	var cam_sp: Camera3D = main.player.cam
+	var cam_tf: Transform3D = cam_sp.global_transform
+	var cam_fov: float = cam_sp.fov
+	var coil_sp: MeshInstance3D = st_sp.find_child("shock_coil", true, false) \
+			as MeshInstance3D if st_sp != null else null
+	if coil_sp != null and coil_sp.mesh != null:
+		var c_sp: Vector3 = st_sp.to_global(
+				coil_sp.mesh.get_aabb().get_center())
+		var to_c: Vector3 = (c_sp - cam_sp.global_transform.origin) \
+				.normalized()
+		var eye_sp: Vector3 = c_sp - to_c * 0.19 + Vector3(0, 0.02, 0)
+		var to_c2: Vector3 = (c_sp - eye_sp).normalized()
+		cam_sp.global_transform = Transform3D(
+				Basis.looking_at(to_c2, Vector3.UP), eye_sp)
+		cam_sp.fov = 35.0
+		await frames(2)
+		shot("res://out/shot_stock_spring_close.png")
+		cam_sp.global_transform = cam_tf
+		cam_sp.fov = cam_fov
 	main.set_process(true)
 	main.hud.visible = true
+	# ---- 钻石态托晶体图证（shot_stock_diamond.png）：复用/强抽钻石变体
+	#      （paint.diamond）——托整体晶体化透明骨架，与流光态同机位对照
+	var dia_vid_s := dia_vid_p
+	if dia_vid_s == "":
+		main.stash.cash = 99999
+		for i_ds in 400:
+			var rr_ds: Dictionary = main.stash.roll_skin("mk4_speed")
+			if not bool(rr_ds.get("ok", false)):
+				break
+			var pt_ds: Dictionary = (main.stash.skin_var[str(rr_ds["vid"])] \
+					.get("paint", {}) as Dictionary)
+			if bool(pt_ds.get("diamond", false)):
+				dia_vid_s = str(rr_ds["vid"])
+				break
+	check("探针抽得钻石变体（托晶体态样本）", dia_vid_s != "")
+	if dia_vid_s != "":
+		main.stash.equip_skin("mk4", dia_vid_s)
+		_remount_primary()
+		await frames(6)
+		check("探针钻石态专属托在位",
+				main.guns._guns["primary"].get("stock_skin", null) != null)
+		var st_ds: Node3D = main.guns._guns["primary"].get("stock_skin", null)
+		var ds_ok := 0
+		if st_ds != null:
+			for mi_ds in st_ds.find_children("*", "MeshInstance3D", true, false):
+				var mm_ds: MeshInstance3D = mi_ds
+				if mm_ds.mesh == null:
+					continue
+				for si_ds in mm_ds.mesh.get_surface_count():
+					var sm_ds := mm_ds.mesh.surface_get_material(si_ds) \
+							as StandardMaterial3D
+					if sm_ds != null and sm_ds.transparency \
+							== BaseMaterial3D.TRANSPARENCY_ALPHA \
+							and absf(sm_ds.albedo_color.a - 0.58) < 0.02 \
+							and sm_ds.clearcoat_enabled:
+						ds_ok += 1
+		check("探针钻石态托晶体蒙皮（ALPHA+α0.58+清漆）", ds_ok >= 5,
+				"n=%d" % ds_ok)
+		main.set_process(false)
+		main.hud.visible = false
+		_pose_side(0.45, 0.02, 0.08, -30.0)   # 与 shot_stock_flow 同机位——材质差对照
+		await frames(2)
+		shot("res://out/shot_stock_diamond.png")
+		main.set_process(true)
+		main.hud.visible = true
 	main.stash.equip_skin("mk4", "none")   # 拍完卸皮还原
 	# 出发配置还原 rifle（本段改过 loadout=mk4——下文「两发后余弹 28」按
 	# rifle 30 发匣读数，配置被顶掉会读成别的枪，见段头 587 行警示）
