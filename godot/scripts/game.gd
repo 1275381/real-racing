@@ -606,6 +606,7 @@ var nav_route := PackedVector2Array()
 var _nav_wp_i := 0
 var _nav_stuck_t := 0.0
 var _nav_rev_t := 0.0
+var _nav_near_gap := 0.0           # 终点拉回距离（POI 在楼内时>0，到达播报「附近」）
 var cargo_state := "ready"         # 货运任务：ready 备货 / escape 逃脱中 / rewarded 已结算
 var _cargo_last_day := 0           # 货物补充的日期标记
 var cargo_heist := "none"          # 劫案流程：none / chase 追赶 / flee 逃脱中
@@ -1991,12 +1992,17 @@ func _toggle_nav() -> void:
 
 
 func _nav_start() -> void:
+	var orig_dest := nav_dest
 	var r: PackedVector2Array = freeroam.nav_route(
 			Vector2(player.veh.pos.x, player.veh.pos.z), nav_dest)
 	if r.is_empty():
 		hud.show_center("无法规划驾车路线", "目的地不可驾车抵达", 2200)
 		return
 	nav_route = r
+	# 终点被拉回到最近可行点（POI 在楼本体时）：到达判定按可行点走，
+	# 播报「附近」并提示剩余步行距离
+	nav_dest = r[r.size() - 1]
+	_nav_near_gap = orig_dest.distance_to(nav_dest)
 	_nav_wp_i = 0
 	_nav_stuck_t = 0.0
 	_nav_rev_t = 0.0
@@ -2010,11 +2016,11 @@ func _nav_start() -> void:
 			"导航替你驾驶 · 任意手动驾驶键取消", 2400)
 
 
-func _nav_stop(msg: String) -> void:
+func _nav_stop(msg: String, sub := "") -> void:
 	nav_on = false
 	hud.map_clear_nav()
 	hud.set_board_hint(false)
-	hud.show_center(msg, "", 1600)
+	hud.show_center(msg, sub, 2200 if sub != "" else 1600)
 
 
 ## 自动导航驾驶：纯追踪路点 + 前方车辆避让 + 卡住倒车脱困
@@ -2027,9 +2033,13 @@ func _nav_drive(h: float) -> Dictionary:
 			or absf(manual["steer"]) > 0.15 or manual["handbrake"]:
 		_nav_stop("导航已取消 · 恢复手动驾驶")
 		return manual
-	# 到达
+	# 到达（nav_dest 已是拉回后的可行点：楼本体 POI 不会永远到不了）
 	if p2.distance_to(nav_dest) < 15.0:
-		_nav_stop("已到达 " + nav_dest_label)
+		if _nav_near_gap > 3.0:
+			_nav_stop("已到达 %s 附近" % nav_dest_label,
+					"终点就在前方约 %d 米 · 建议步行前往" % int(_nav_near_gap))
+		else:
+			_nav_stop("已到达 " + nav_dest_label)
 		return {"throttle": 0.0, "brake": 1.0, "steer": 0.0,
 				"handbrake": false}
 	# 路点推进（16m 内切下一段）
@@ -2099,8 +2109,14 @@ func _nav_drive(h: float) -> Dictionary:
 			brk = 1.0
 	else:
 		if absf(err) > 1.1:
-			thr = 0.0
-			brk = 0.35
+			if absf(v.vf) > 2.0:
+				thr = 0.0
+				brk = 0.35
+			else:
+				# 目标在侧后方：低速前进满舵掉头。原来纯刹车→低速判卡滞→
+				# 倒车循环，等于全程倒着开到目的地
+				thr = 0.42
+				steer = signf(err)
 		elif absf(err) > 0.45:
 			thr = 0.5
 		else:

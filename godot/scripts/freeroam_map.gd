@@ -5735,14 +5735,87 @@ func _nav_nearest(p: Vector2) -> int:
 func nav_route(from: Vector2, to: Vector2) -> PackedVector2Array:
 	build_nav_graph()
 	var a := _nav_nearest(from)
-	var b := _nav_nearest(to)
-	if a < 0 or b < 0:
+	if a < 0:
 		return PackedVector2Array()
+	# 目的地吸附：最近节点必须与起点连通。断了（如体育馆旁那截 y=19 的
+	# 断头匝道孤段）就改取周边最近的「连通」节点——否则 A* 空路径 +
+	# 末尾 append(to) 会退化成全程直线冲刺，无视一切障碍穿楼卡死
+	var b := _nav_nearest(to)
+	if b < 0:
+		return PackedVector2Array()
+	if _astar.get_id_path(a, b).is_empty():
+		b = _nav_nearest_connected(a, to)
+		if b < 0:
+			return PackedVector2Array()
 	var out := PackedVector2Array()
 	for pid in _astar.get_id_path(a, b):
 		out.append(_astar.get_point_position(pid))
-	out.append(to)
+	if out.is_empty():
+		return PackedVector2Array()
+	# 终点可达性：末段（末节点→目的地）逐米检查，嵌障碍/穿障碍就把终点
+	# 回退到最后一个可行点（双子塔/百货等 POI 是楼本体，原版顶墙振荡到死）
+	var last: Vector2 = out[out.size() - 1]
+	out.append(_nav_pull_back(last, to))
 	return out
+
+
+## 周边最近的「与 a 连通」的节点（按距离排序逐试，≤16 个候选）
+func _nav_nearest_connected(a: int, to: Vector2) -> int:
+	var cands: Array = []
+	var ck := _nav_cell(to)
+	for ox in range(-3, 4):
+		for oz in range(-3, 4):
+			var nk: Vector2i = ck + Vector2i(ox, oz)
+			if not _nav_cells.has(nk):
+				continue
+			for nid in _nav_cells[nk]:
+				cands.append(nid)
+	cands.sort_custom(func(x, y):
+		return _astar.get_point_position(x).distance_to(to) \
+				< _astar.get_point_position(y).distance_to(to))
+	var tried := 0
+	for nid in cands:
+		if nid == a:
+			continue
+		tried += 1
+		if not _astar.get_id_path(a, nid).is_empty():
+			return nid
+		if tried >= 16:
+			break
+	return -1
+
+
+## 末节点→目的地逐米推进，返回最后一个不嵌障碍的点（车高带内）
+func _nav_pull_back(from: Vector2, to: Vector2) -> Vector2:
+	var d := from.distance_to(to)
+	var steps := maxi(int(ceil(d)), 1)
+	var best := from
+	for i in range(steps + 1):
+		var p := from.lerp(to, float(i) / float(steps))
+		if _nav_point_blocked(p):
+			break
+		best = p
+	return best
+
+
+## 地面车辆判定：点是否嵌进某个静态 OBB（地下专属/已关闭的忽略）
+func _nav_point_blocked(p: Vector2) -> bool:
+	for ob in obstacles_near(p.x, p.y):
+		if ob.get("off", false):
+			continue
+		if ob.has("top") and float(ob["top"]) <= 0.35:
+			continue   # 地下特征（军械室墙/基座围墙等）：地表车照常通行
+		if ob.has("bot") and float(ob["bot"]) >= 2.0:
+			continue
+		var dx: float = p.x - ob["c"].x
+		var dz: float = p.y - ob["c"].y
+		var ca: float = cos(ob["rot"])
+		var sa: float = sin(ob["rot"])
+		var lx: float = ca * dx + sa * dz
+		var lz: float = -sa * dx + ca * dz
+		if absf(lx) <= float(ob["hx"]) + 1.2 and absf(lz) <= float(ob["hz"]) + 1.2:
+			return true
+	return false
 
 
 ## ================= 精细内饰组件库 =================
