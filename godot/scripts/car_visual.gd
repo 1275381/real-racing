@@ -10,6 +10,12 @@ var wheels := {}          # "FL" -> {pivot: Node3D, spin: Node3D}
 var body_pivot: Node3D
 var body_pivot_rest := Vector3.ZERO      # GLB 导入的静息姿态（动画在其上叠加）
 var body_pivot_rest_pos := Vector3.ZERO
+var shell_aabb := AABB()                 # 纯壳体包围盒（GLB root 子树/程序化壳，构建期
+                                         # 无动画本地系）——内饰度量专用，禁用全树
+                                         # _tree_aabb(self)（含车底影/空力件/尾翼，
+                                         # 曾致座椅头枕按尾翼高度落位穿出车顶）
+var cabin_roof_y := 0.0                  # 座舱开口肩线（舱带内壳体顶最低值）：
+                                         # 内饰全线压到它以下——车外一眼可见即穿帮
 var tail_mat: StandardMaterial3D
 var using_glb := false
 
@@ -182,12 +188,35 @@ func _build_from_glb(def: Dictionary, color: Color, accent: Color) -> bool:
 		root.position.y -= body.position.y
 		body.add_child(root)
 		body_pivot = body
+		# 壳体度量（vis 本地系，内饰采样同口径）：root 已进 body、归一已做、
+		# 空力件未建——此刻 body 子树即纯壳体
+		shell_aabb = _tree_aabb(body)
 		# 空力套件只建在整块网格车模上（aabb 在本分支内才有效，见上）；
 		# def 无 aero 键立即返回，旧车零开销
 		_build_aero(def, aabb, body)
 	else:
 		if body_pivot == null:
 			body_pivot = self
+		# 完整轮车（Hub/Wheel 齐全）：壳体度量 = vis 子树排除轮节点。
+		# 此刻 vis 子树只有 root（影/灯/内饰/空力件均未建）、vis 未被摆放
+		# （transform=identity）——即 vis 本地系口径，与内饰采样同基准
+		var total := AABB()
+		var first := true
+		var st_shell: Array = [[self, Transform3D()]]
+		while not st_shell.is_empty():
+			var ee: Array = st_shell.pop_back()
+			if ee[0] is Node3D:
+				ee[1] = ee[1] * (ee[0] as Node3D).transform
+			if ee[0] is MeshInstance3D:
+				var mm := ee[0] as MeshInstance3D
+				var nn := String(mm.name)
+				if not (nn.begins_with("Hub") or nn.begins_with("Wheel")):
+					var ab: AABB = ee[1] * mm.get_aabb()
+					total = ab if first else total.merge(ab)
+					first = false
+			for c in ee[0].get_children():
+				st_shell.append([c, ee[1]])
+		shell_aabb = total
 
 	body_pivot_rest = body_pivot.rotation
 	body_pivot_rest_pos = body_pivot.position
@@ -302,11 +331,15 @@ func _build_aero(def: Dictionary, aabb: AABB, body: Node3D) -> void:
 # 全部按整车 AABB 比例落位、挂 body_pivot 随车身俯仰/侧倾/颠簸（与眼点
 # cockpit_eye_local 同刚体不脱节）；材质全登记 _aero_mats 保哑光不吃亮漆。
 func _build_interior(def: Dictionary, accent: Color) -> void:
-	var aabb := _tree_aabb(self)
+	# 度量基准 = 纯壳体 AABB（构建期缓存，禁用全树 _tree_aabb(self)：那含车底
+	# 影/空力尾翼/轮子——gt3 的原生大尾翼曾把 roof_y 顶到 1.5m，头枕/A 柱衬
+	# 全按尾翼高度落位穿出车顶）
+	var aabb: AABB = shell_aabb
+	if aabb.size.y <= 0.01:
+		aabb = _tree_aabb(self)
 	var hl := aabb.size.z * 0.5     # 车长半轴（车头 +Z）
 	var hw := aabb.size.x * 0.5     # 半车宽
 	var hh := aabb.size.y           # 车高
-	var roof_y: float = aabb.position.y + hh
 	var open_cockpit: bool = def.get("open_cockpit", false)
 
 	var carbon := StandardMaterial3D.new()
@@ -355,6 +388,42 @@ func _build_interior(def: Dictionary, accent: Color) -> void:
 	var h_z := -hl * 0.10
 	if wheels.has("FL") and wheels.has("RL"):
 		h_z = (wheels["FL"].pivot.position.z + wheels["RL"].pivot.position.z) * 0.5 - 0.15
+
+	# ---- 座舱开口线剪裁（本地系、构建期无动画）----
+	# 用户红线：内饰不许超出车内建模、从车外一眼可见即穿帮。舱带
+	# [h_z-0.9, h_z+0.85] 内壳体顶的「最高点」不可用——风挡顶梁/后视镜
+	# （gt3 实测 1.46m）会把它抬高，而 gt3 座舱后半部本就是开放式无顶，
+	# 高件立在开口线上从外一眼可见。改取带内壳体顶的「最低值」≈座舱
+	# 开口肩线：全套内饰压到肩线以下，车外只有透过玻璃/开口隐约可见。
+	# 采样从 body_pivot 走，x 中带 |cx|<壳宽 30%（排后视镜/端板），
+	# 排除程序化件（Aero*/Cockpit*/Wing* 前缀）。
+	var cabin_roof := INF
+	var stack: Array = [[body, Transform3D()]]
+	while not stack.is_empty():
+		var e: Array = stack.pop_back()
+		if e[0] is Node3D:
+			e[1] = e[1] * (e[0] as Node3D).transform
+		if e[0] is MeshInstance3D:
+			var mi := e[0] as MeshInstance3D
+			var nm := String(mi.name)
+			if not (nm.begins_with("Aero") or nm.begins_with("Cockpit")
+					or nm.begins_with("Wing")):
+				var ab: AABB = e[1] * mi.get_aabb()
+				var cz: float = ab.position.z + ab.size.z * 0.5
+				var cx: float = ab.position.x + ab.size.x * 0.5
+				if cz > h_z - 0.9 and cz < h_z + 0.85 \
+						and absf(cx) < aabb.size.x * 0.30:
+					cabin_roof = minf(cabin_roof, ab.position.y + ab.size.y)
+		for c in e[0].get_children():
+			stack.append([c, e[1]])
+	# 兜底：无命中（纯程序化壳等）回落壳体顶的 78%（保守收口）
+	if cabin_roof == INF or cabin_roof < 0.5:
+		cabin_roof = (aabb.position.y + hh) * 0.78
+	var roof_y: float = cabin_roof
+	cabin_roof_y = roof_y   # 暴露给回归测试（内饰不超开口线断言）
+	# 座盆整体下压，保证「座盆+头枕」全塞进开口线（头枕顶 ≤ 肩线-0.02）
+	if not open_cockpit and h_y + 0.90 > roof_y - 0.02:
+		h_y = maxf(roof_y - 0.92, 0.26)
 
 	# 车内机位眼点：H 点上 0.62m 后 0.10m，钳顶棚下 0.12m（开轮车头露出
 	# 车体是正确姿态，不钳）
@@ -448,46 +517,55 @@ func _build_interior(def: Dictionary, accent: Color) -> void:
 			Vector3(0, rim_r - 0.026, 0.006), stitch, 0.006)
 
 	# ---- 座椅×2（桶椅 8 件：座盆/靠背/头枕/双侧 bolster×2 对 + 缝线条）----
+	# 全部钳在舱内：头枕顶 ≤ roof_y-0.02，靠背顶 ≤ roof_y-0.10（禁穿壳）
+	var seat_back_top: float = minf(h_y + 0.64, roof_y - 0.10)
 	for sx in [driver_x, -driver_x]:
 		var base := "CockpitSeat" + ("L" if sx > 0.0 else "R")
 		ck.call(base, Vector3(0.50, 0.14, 0.52), Vector3(sx, h_y, h_z), leather)
-		ck.call(base + "Back", Vector3(0.48, 0.62, 0.13),
-				Vector3(sx, h_y + 0.33, h_z - 0.29), leather, Vector3(-12.0, 0, 0))
-		var head_top: float = minf(h_y + 0.98, roof_y - 0.03)
+		var back_h: float = maxf(seat_back_top - (h_y + 0.02), 0.30)
+		ck.call(base + "Back", Vector3(0.48, back_h, 0.13),
+				Vector3(sx, h_y + 0.02 + back_h * 0.5, h_z - 0.29),
+				leather, Vector3(-12.0, 0, 0))
+		var head_top: float = h_y + 0.90 if open_cockpit \
+				else minf(h_y + 0.90, roof_y - 0.02)   # 开轮车座舱裸露，头枕豁免舱顶钳
 		ck.call(base + "Head", Vector3(0.24, 0.16, 0.10),
 				Vector3(sx, head_top - 0.08, h_z - 0.375), leather, Vector3(4.0, 0, 0))
+		var bo_half: float = minf(0.245, absf(driver_x) + 0.62 - 0.10)
 		for b in 2:   # 座盆两侧 + 靠背两侧的侧 bolster（桶椅包覆感）
-			var bo_x: float = sx + (0.245 if b == 0 else -0.245)
+			var bo_x: float = sx + (bo_half if b == 0 else -bo_half)
 			ck.call(base + "BoC%d" % b, Vector3(0.06, 0.09, 0.46),
 					Vector3(bo_x, h_y + 0.06, h_z + 0.01), leather)
-			ck.call(base + "BoB%d" % b, Vector3(0.06, 0.50, 0.10),
+			ck.call(base + "BoB%d" % b, Vector3(0.06,
+					maxf(seat_back_top - (h_y + 0.09), 0.30), 0.10),
 					Vector3(bo_x * 0.97, h_y + 0.34, h_z - 0.225), leather)
 		# 靠背中央 + 头枕正面的 accent 缝线条（参考图最强辨识点）
-		ck.call(base + "StitchB", Vector3(0.02, 0.54, 0.016),
+		ck.call(base + "StitchB", Vector3(0.02, maxf(back_h - 0.08, 0.20), 0.016),
 				Vector3(sx, h_y + 0.33, h_z - 0.222), stitch, Vector3.ZERO, 0.004)
 		ck.call(base + "StitchH", Vector3(0.18, 0.016, 0.012),
 				Vector3(sx, head_top - 0.08, h_z - 0.369), stitch, Vector3.ZERO, 0.003)
 
 	# ---- 门板衬 + 扶手 + 缝线（开轮车只留低门槛衬）----
+	# 门板内壁从主驾位推导（|driver_x|+0.42，贴身收口）再钳进壳体：
+	# 禁用含宽体/尾翼端板宽度的整车半宽（曾把门板衬推到车身侧面外）
+	var door_x: float = minf(absf(driver_x) + 0.42, hw - 0.10)
 	if open_cockpit:
-		for sx in [hw - 0.10, -(hw - 0.10)]:
+		for sx in [door_x, -door_x]:
 			ck.call("CockpitSill" + ("L" if sx > 0.0 else "R"),
 					Vector3(0.08, 0.18, 1.10), Vector3(sx, h_y + 0.02, h_z), leather)
 	else:
-		for sx in [hw - 0.055, -(hw - 0.055)]:
+		for sx in [door_x, -door_x]:
 			var dn := "CockpitDoor" + ("L" if sx > 0.0 else "R")
 			var in_x: float = sx - signf(sx) * 0.045
-			ck.call(dn, Vector3(0.05, 0.55, 1.10),
-					Vector3(sx, h_y + 0.28, h_z), leather)
+			var door_h: float = minf(0.52, maxf(roof_y - (h_y + 0.04), 0.24))
+			ck.call(dn, Vector3(0.05, door_h, 1.10),
+					Vector3(sx, h_y + 0.04 + door_h * 0.5, h_z), leather)
 			ck.call(dn + "Arm", Vector3(0.09, 0.06, 0.55),
-					Vector3(in_x, h_y + 0.33, h_z - 0.12), leather)
+					Vector3(in_x, h_y + 0.28, h_z - 0.12), leather)
 			ck.call(dn + "Trim", Vector3(0.012, 0.012, 1.02),
-					Vector3(in_x, h_y + 0.46, h_z), stitch, Vector3.ZERO, 0.003)
-		# A 柱衬：仪表台两角起后倾 28° 的细杆
-		for sx in [hw * 0.82, -hw * 0.82]:
-			ck.call("CockpitPillar" + ("L" if sx > 0.0 else "R"),
-					Vector3(0.07, 0.95, 0.07),
-					Vector3(sx, h_y + 0.72, h_z + 0.28), carbon, Vector3(-28.0, 0, 0))
+					Vector3(in_x, minf(h_y + 0.42, roof_y - 0.03), h_z),
+					stitch, Vector3.ZERO, 0.003)
+		# （A 柱衬已删：gt3 等座舱后半部开放式无顶，立柱立在开口线上从车外
+		#  一眼可见——装饰收益抵不过穿帮风险，直接去掉最稳）
 
 	# 顶棚衬：座椅+头枕之上还要留 0.35m 净空，不足（低顶车）宁可不建防穿顶
 	if not open_cockpit and roof_y - (h_y + 0.98) > 0.35:
@@ -826,6 +904,7 @@ func _build_windblade(def: Dictionary, color: Color, accent: Color) -> void:
 	shell.position.y -= body.position.y
 	body.add_child(shell)
 	body_pivot = body
+	shell_aabb = _tree_aabb(body)   # 风刃壳体度量（vis 本地系，同内饰口径）
 	body_pivot_rest = body_pivot.rotation
 	body_pivot_rest_pos = body_pivot.position
 	_cache_rest(shell)
@@ -929,10 +1008,13 @@ func _build_fallback(color: Color, accent: Color) -> void:
 	var foil := MeshInstance3D.new()
 	var foil_mesh := BoxMesh.new()
 	foil_mesh.size = Vector3(1.58, 0.06, 0.44)
-	foil_mesh.material = dark
+	foil.material = dark
 	foil.mesh = foil_mesh
 	foil.position = Vector3(0, 1.1, -2.1)
 	body_pivot.add_child(foil)
+
+	# 兜底壳体（盒车）度量同口径：构建完即测（此刻无轮/影/内饰）
+	shell_aabb = _tree_aabb(body_pivot)
 
 	tail_mat = StandardMaterial3D.new()
 	tail_mat.albedo_color = Color("#300505")

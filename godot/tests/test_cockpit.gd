@@ -69,6 +69,39 @@ func _initialize() -> void:
 	check(absf(eye.z) < hl,
 			"眼点纵向 %.2f 在车长半轴 %.2f 内" % [eye.z, hl])
 
+	# ---- ①b 内饰不得穿出壳体（事故回归：gt3 原生大尾翼曾把度量顶抬高，
+	#      头枕/A 柱衬按尾翼高度落位穿出车顶、门板衬凸出车身侧面）----
+	var shell: AABB = vis.shell_aabb
+	check(shell.size.y > 0.5, "shell_aabb 已缓存（%.2f×%.2f×%.2f）" % [
+			shell.size.x, shell.size.y, shell.size.z])
+	var roof: float = vis.cabin_roof_y
+	check(roof > 0.5, "座舱开口肩线已缓存（%.2f）" % roof)
+	var side: float = shell.size.x * 0.5
+	var bad_y := 0
+	var bad_x := 0
+	# 起点乘 vis 变换的逆：抵消车的世界摆放，输出 vis 本地系（与 shell_aabb
+	# 同口径——那口缓存自「壳体建完、vis 未摆放/未动画」时刻）
+	var stack: Array = [[vis, vis.transform.affine_inverse()]]
+	while not stack.is_empty():
+		var e: Array = stack.pop_back()
+		if e[0] is Node3D:
+			e[1] = e[1] * (e[0] as Node3D).transform
+		if e[0] is MeshInstance3D:
+			var mi := e[0] as MeshInstance3D
+			if String(mi.name).begins_with("Cockpit"):
+				var ab: AABB = e[1] * mi.get_aabb()
+				# 红线：内饰件全线压在座舱开口肩线下（车外一眼可见即穿帮）、
+				# |x| 不出壳侧（容差 2cm）
+				if ab.position.y + ab.size.y > roof + 0.02:
+					bad_y += 1
+				if maxf(absf(ab.position.x), absf(ab.position.x + ab.size.x)) \
+						> side + 0.02:
+					bad_x += 1
+		for c in e[0].get_children():
+			stack.append([c, e[1]])
+	check(bad_y == 0, "内饰件无一高出座舱开口线（违规 %d 个，肩线 %.2f）" % [bad_y, roof])
+	check(bad_x == 0, "内饰件无一凸出壳侧（违规 %d 个，壳半宽 %.2f）" % [bad_x, side])
+
 	# ---- ② 方向盘联动确定性：直调 animate，一帧即公式值（联动无滤波器）----
 	# ±180° 落在欧拉反解的 atan2 分支切口上（−π 会吐 +π 等价值），直比
 	# rotation.z 会假挂——改为枢轴 basis 与「倾角∘自转」复合基的整基比对
