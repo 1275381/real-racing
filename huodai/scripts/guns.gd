@@ -607,11 +607,13 @@ static func rear_grip_by_id(id: String) -> Dictionary:
 ## 按 albedo 匹配的路线永不命中）；only 绑枪（skin_fit per-gun）
 const GUN_SKINS := [
 	{"id": "mk4_speed", "gun": "mk4", "name": "极光魅影",
-		"desc": "银蓝超跑涂装 · 每次抽取随机流光配色 · S11 典藏复刻",
+		"desc": "珍珠白车身+紫色机械骨架 · 每次抽取随机流光配色 · S11 典藏复刻",
 		"gacha_price": 2000,
-		"paint": {"albedo": Color(0.52, 0.60, 0.75),
-			"em": Color(0.22, 0.38, 0.80), "glow": 0.62, "metallic": 0.6,
-			"rough": 0.3}},
+		"paint": {"albedo": Color(0.97, 0.905, 0.955),
+			"em": Color(0.50, 0.50, 0.54), "glow": 0.30, "metallic": 0.2,
+			"rough": 0.38},   # 官方棚拍亮粉白钉档（250,236,246/255——与专属
+			# 托 paint_m 钉档同源；珍珠白漆面+紫色机械骨架官方考证）
+	},
 ]
 
 
