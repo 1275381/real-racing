@@ -955,13 +955,12 @@ func _run() -> void:
 	if wedge_b4 != null and wedge_b4.mesh != null \
 			and wedge_b4.mesh.get_surface_count() > 0:
 		wm_b4 = wedge_b4.mesh.surface_get_material(0) as StandardMaterial3D
-	check("专属托本体态主涂粉白钉档（不跟 base paint 银蓝+变体标记 false）",
+	check("专属托本体态主涂粉白钉档（官方粉白同源+变体标记 false）",
 			st_b4 != null and wm_b4 != null
 			and fb_b4.has("albedo")
 			and not bool(fb_b4.get("variant", false))
 			and wm_b4.albedo_color.is_equal_approx(Color(0.97, 0.905, 0.955))
-			and not wm_b4.albedo_color.is_equal_approx(
-					fb_b4["albedo"])
+			and wm_b4.albedo_color.is_equal_approx(fb_b4["albedo"])
 			and not wm_b4.emission_enabled
 			and wm_b4.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED)
 	# c. 卸下恢复（provider 归 false → enter 重建链回默认托）
