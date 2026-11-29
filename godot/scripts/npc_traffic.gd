@@ -536,7 +536,8 @@ func trigger_wanted() -> void:
 		px = sp.x
 		pz = sp.z
 		var q: Dictionary = fm.query(px, pz, null, player_pos.y)
-		var vis := CarVisual.create("gt3", Color(0.95, 0.95, 0.97), Color(0.08, 0.1, 0.14))
+		var vis := CarVisual.create("gt3", Color(0.95, 0.95, 0.97), Color(0.08, 0.1, 0.14),
+			false)   # 交通/警车只被从外面看：豁免程序化内饰（省每车约 45 节点）
 		add_child(vis)
 		# 车顶红蓝警灯
 		var light_r := _make_light(Color(1, 0.1, 0.1), vis, -0.22)
@@ -1097,7 +1098,8 @@ func escalate() -> void:
 		px = sp.x
 		pz = sp.z
 		var q: Dictionary = fm.query(px, pz, null, player_pos.y)
-		var vis := CarVisual.create("gt3", Color(0.95, 0.95, 0.97), Color(0.08, 0.1, 0.14))
+		var vis := CarVisual.create("gt3", Color(0.95, 0.95, 0.97), Color(0.08, 0.1, 0.14),
+			false)   # 交通/警车只被从外面看：豁免程序化内饰（省每车约 45 节点）
 		add_child(vis)
 		var light_r := _make_light(Color(1, 0.1, 0.1), vis, -0.22)
 		var light_b := _make_light(Color(0.15, 0.3, 1), vis, 0.22)

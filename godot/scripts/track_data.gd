@@ -127,7 +127,7 @@ const CAR_MODELS := [
 	{"id": "hyper", "name": "原型超跑", "file": "res://assets/cars/car_hyper.glb", "desc": "极低重心 · 鲨鱼鳍 · 双层尾翼",
 		"class": "combustion", "stats": {"top": 91.0, "power": 65.0, "accel": 11.5, "grip": 1.06, "brake": 19.0}},
 	{"id": "formula", "name": "方程式", "file": "res://assets/cars/car_formula.glb", "desc": "开轮单体壳 · Halo · 多层前后翼",
-		"class": "hybrid", "stats": {"top": 80.0, "power": 70.0, "accel": 14.2, "grip": 1.02, "brake": 19.5, "no_shift": true}},
+		"class": "hybrid", "open_cockpit": true, "stats": {"top": 80.0, "power": 70.0, "accel": 14.2, "grip": 1.02, "brake": 19.5, "no_shift": true}},
 	{"id": "muscle", "name": "肌肉房车", "file": "res://assets/cars/car_muscle.glb", "desc": "方正宽体 · 增压进气罩 · 侧排气",
 		"class": "street", "stats": {"top": 85.0, "power": 58.0, "accel": 10.8, "grip": 0.97, "brake": 17.5}},
 	{"id": "rally", "name": "拉力战车", "file": "res://assets/cars/car_rally.glb", "desc": "高底盘两厢 · 四射灯 · 大尾翼",
@@ -135,7 +135,7 @@ const CAR_MODELS := [
 	# AI 生成车模（Tripo）：整块网格无车轮骨架，CarVisual 自动适配（车轮不单独动画）；
 	# yaw_deg 把车头摆正到 +Z，scale 归一到约 4.5m 车长
 	{"id": "aif1", "name": "F1 赛车", "file": "res://assets/cars/car_tripo_a.glb", "desc": "红牛涂装 · 开轮式低趴", "yaw_deg": 180.0, "scale": 4.6,
-		"class": "hybrid", "stats": {"top": 79.0, "power": 72.0, "accel": 14.6, "grip": 1.03, "brake": 20.0, "no_shift": true}},
+		"class": "hybrid", "open_cockpit": true, "stats": {"top": 79.0, "power": 72.0, "accel": 14.6, "grip": 1.03, "brake": 20.0, "no_shift": true}},
 	{"id": "aihyper", "name": "蓝色超跑", "file": "res://assets/cars/car_tripo_b.glb", "desc": "Bolide 风格 · 中置引擎", "yaw_deg": -90.0, "scale": 4.6,
 		"class": "combustion", "stats": {"top": 90.0, "power": 64.0, "accel": 11.4, "grip": 1.05, "brake": 18.8}},
 	{"id": "aigt", "name": "GT 跑车", "file": "res://assets/cars/car_tripo_c.glb", "desc": "灰鲨车身 · 大尾翼", "yaw_deg": -90.0, "scale": 4.6,
@@ -212,7 +212,7 @@ const DIFF_PRESETS := {
 	"hard": {"label": "硬核", "skills": [1.06, 1.03, 1.00]},
 }
 
-const CAM_MODES := ["追尾远", "追尾近", "车头盖"]
+const CAM_MODES := ["追尾远", "追尾近", "车头盖", "车内"]
 
 # ============================================================
 #  配件店：金币奖励 + 配件目录

@@ -34,6 +34,7 @@ var car_model_id := "gt3"
 var total_laps := 3
 var difficulty := "normal"
 var cam_mode := 0
+var _cam_cockpit := false         # 本帧是否走车内档相机（抖动减半/玻璃状态判定用）
 var _hood_h := -1.0     # 车头盖视角锚高（按各车模型实际高度缓存，换车重算）
 var dual_mode := "top"     # 双组别车的当前模式（accel 加速 / top 极速）
 var _del_arm := false      # 删除自定义赛道的二次确认
@@ -2203,6 +2204,7 @@ func _toggle_on_foot() -> void:
 			return
 		on_foot = true
 		camera.near = 0.02   # 步行第一人称：贴脸的枪模不被近裁剪面裁掉
+		player.visual.set_cockpit_view(false)   # 下车看车：玻璃还原
 		onfoot.set_gun(gun_equipped)
 		v.input_throttle = 0.0
 		v.input_brake = 1.0
@@ -2291,6 +2293,10 @@ func _on_npc_busted(fine: int) -> void:
 
 func exit_roam() -> void:
 	player.visual.rotation.x = 0.0   # 漫游里写过车身俯仰角，不复位会一直歪着
+	# 车内档收尾（评审遗留：exit_roam 不经过驾驶档相机分支，玻璃会一直
+	# 隐藏、风刃舱罩卡在低 alpha、近面停在 0.04——这里一并兜底还原）
+	player.visual.set_cockpit_view(false)
+	camera.near = 0.8
 	fx.clear_skids()
 	if freeroam != null:
 		freeroam.visible = false
@@ -3523,6 +3529,7 @@ func _update_camera(dt: float) -> void:
 	var f := pv.forward_dir()
 	var spd_ratio := clampf(absf(pv.vf) / pv.top_speed, 0.0, 1.0)
 	var want_fov := 63.0
+	_cam_cockpit = false
 
 	# 大战场载具：瞄准方向后上方第三人称；准星落点每帧更新（武器朝它打）
 	if state == ST.BATTLE and bf != null and bf.veh.player_v >= 0:
@@ -3592,6 +3599,9 @@ func _update_camera(dt: float) -> void:
 		return
 
 	if state == ST.GARAGE:
+		# 开着车内档回车库：玻璃还原 + 近面回常规（车库展台车不能没窗户）
+		player.visual.set_cockpit_view(false)
+		camera.near = 0.8
 		# 固定机位看展台（画面里车偏左，给右侧比赛面板留出视野），展台可拖动旋转
 		var gp := RRGarage.GARAGE_POS
 		camera.position = gp + Vector3(7.6, 2.9, 6.4)
@@ -3601,6 +3611,9 @@ func _update_camera(dt: float) -> void:
 		return
 
 	if state == ST.FINISHED:
+		# 完赛环绕是第三人称机位：车内档的玻璃隐藏/近裁剪都要还原
+		player.visual.set_cockpit_view(false)
+		camera.near = 0.8
 		var t := _now_s * 0.32
 		# 半径收到 8.2（原 10.5 会钻进看台），高度跟随车辆海拔（原为绝对值，
 		# 带高差的自定义赛道上相机会落到路面下方几十米）
@@ -3618,17 +3631,37 @@ func _update_camera(dt: float) -> void:
 			_cam_pos = pv.pos - f * 8.2 + Vector3(0, 2.45, 0)
 			_cam_look = pv.pos + f * 7.0 + Vector3(0, 1.1, 0)
 			_cam_init = true
-		if mode == 2:   # 车头盖
+		if mode == 3:   # 车内：眼位落主驾 H 点上后方（CarVisual 建内饰时算好）
+			# 默认 0.8 的近裁剪面会把 0.6m 处的方向盘整片裁掉，舱内必须收紧
+			camera.near = 0.04
+			player.visual.set_cockpit_view(true)
+			var eye: Vector3 = player.visual.global_transform \
+					* player.visual.cockpit_eye_local
+			# 舱内机位直接落位不 lerp（微滞后在贴脸件上会被放大成漂移）；
+			# 看点沿车头方向拉远，地平线稳定。up 随车身侧倾同向滚转：
+			# 仪表台/方向盘钉在画面里、地平线表达侧倾（look_at 的 up 参数
+			# 不能走共享尾段——那里固定 Vector3.UP 会把滚转无条件覆盖）
+			_cam_pos = eye
+			_cam_look = eye + f * 30.0
+			camera.position = eye
+			camera.look_at(_cam_look, Vector3.UP.rotated(f, player.roll_cur))
+			want_fov = 68.0 + spd_ratio * 10.0
+			_cam_cockpit = true   # 抖动减半当舱内颠簸感 + 跳过共享 look_at
+		elif mode == 2:   # 车头盖
 			# 锚高按各车模型实际顶高自适应（比车顶再高 0.12m）——
 			# 原来写死 1.02m，比多数车模的机盖/座舱还低，车头盖视角整个
 			# 埋进车壳里穿模挡视野。高度跟着车走，开上高架/盘山也不掉层
 			# （此前还叠加横向 G 力抬升项，转弯时视角会莫名升高，已移除）
+			camera.near = 0.8   # 从车内档切回：近面恢复常规（先例 :2228）
+			player.visual.set_cockpit_view(false)   # 玻璃还原
 			_cam_pos = Vector3(pv.pos.x + f.x * 0.55,
 					pv.pos.y + _hood_anchor_height(),
 					pv.pos.z + f.z * 0.55)
 			_cam_look = pv.pos + f * 26.0
 			want_fov = 72.0 + spd_ratio * 12.0
 		else:
+			camera.near = 0.8
+			player.visual.set_cockpit_view(false)
 			var dist := 8.2 if mode == 0 else 5.9
 			var height := 2.45 if mode == 0 else 1.95
 			var back := pv.pos - f * dist + Vector3(0, height, 0)
@@ -3637,38 +3670,41 @@ func _update_camera(dt: float) -> void:
 			var lead := pv.pos + f * (7.0 + spd_ratio * 6.0) + Vector3(0, 1.1, 0)
 			_cam_look = _cam_look.lerp(lead, 1.0 - exp(-7.5 * dt))
 			want_fov = 63.0 + spd_ratio * 14.0
-		# 兜底：相机不得低于车辆所在路面（高架/盘山上尤其重要）
-		var cam_p := _cam_pos
-		# 高度限位：不得低于车所在路面；车钻到高架桥下时，相机也必须压到
-		# 桥底以下 —— 否则相机留在桥外，箱梁底板正好把车整个挡住
-		# 只做「不得低于所在路面」这一条限位。桥体不再挪相机 ——
-		# 逼近桥底时反复收放会让视距忽远忽近，改由桥体自己淡出（见
-		# freeroam_map._fade_material）。
-		cam_p.y = maxf(cam_p.y, pv.pos.y + 0.9)
-		# 楼体遮挡：从车位向目标机位步进，取最后一个不在楼里的比例。
-		# 楼是 MultiMesh / 独立 MeshInstance，都没有碰撞体，用占位网格查询。
-		# 原来 8.2m 吊臂在窄街里转弯时整个钻进沿街楼。
-		# 遮挡不再挪相机：逼近桥底/沿街楼时反复收放会让视距忽远忽近。
-		# 改成让挡住的那部分桥体与楼体自己淡出（见 freeroam_map 的
-		# _fade_material 与 _building_material 里的抖动丢弃）。
-		camera.position = cam_p
-		camera.look_at(_cam_look, Vector3.UP)
+		if mode != 3:   # 车内档已自行落位+look_at，共享尾段的固定 UP 会覆盖滚转
+			# 兜底：相机不得低于车辆所在路面（高架/盘山上尤其重要）
+			var cam_p := _cam_pos
+			# 高度限位：不得低于车所在路面；车钻到高架桥下时，相机也必须压到
+			# 桥底以下 —— 否则相机留在桥外，箱梁底板正好把车整个挡住
+			# 只做「不得低于所在路面」这一条限位。桥体不再挪相机 ——
+			# 逼近桥底时反复收放会让视距忽远忽近，改由桥体自己淡出（见
+			# freeroam_map._fade_material）。
+			cam_p.y = maxf(cam_p.y, pv.pos.y + 0.9)
+			# 楼体遮挡：从车位向目标机位步进，取最后一个不在楼里的比例。
+			# 楼是 MultiMesh / 独立 MeshInstance，都没有碰撞体，用占位网格查询。
+			# 原来 8.2m 吊臂在窄街里转弯时整个钻进沿街楼。
+			# 遮挡不再挪相机：逼近桥底/沿街楼时反复收放会让视距忽远忽近。
+			# 改成让挡住的那部分桥体与楼体自己淡出（见 freeroam_map 的
+			# _fade_material 与 _building_material 里的抖动丢弃）。
+			camera.position = cam_p
+			camera.look_at(_cam_look, Vector3.UP)
 
-		# 入场运镜：从车正上方 40m 俯视缓降到车后追车位。
-		# 机位始终在车道正上方（不在楼群里穿行），落点即追车位，交接无跳变。
-		if _intro_t > 0.0:
-			var s01 := clampf(_intro_t / INTRO_DUR, 0.0, 1.0)
-			var e := s01 * s01 * (3.0 - 2.0 * s01)          # smoothstep
-			var high := pv.pos + Vector3(0, 40.0, 0) - f * 12.0
-			camera.position = cam_p.lerp(high, e)
-			camera.look_at(_cam_look.lerp(pv.pos + Vector3(0, 0.6, 0), e), Vector3.UP)
-			want_fov = lerpf(want_fov, 74.0, e)
+			# 入场运镜：从车正上方 40m 俯视缓降到车后追车位。
+			# 机位始终在车道正上方（不在楼群里穿行），落点即追车位，交接无跳变。
+			# 车内档排除：40m 俯冲进座位不可接受，切档直接落位。
+			if _intro_t > 0.0:
+				var s01 := clampf(_intro_t / INTRO_DUR, 0.0, 1.0)
+				var e := s01 * s01 * (3.0 - 2.0 * s01)          # smoothstep
+				var high := pv.pos + Vector3(0, 40.0, 0) - f * 12.0
+				camera.position = cam_p.lerp(high, e)
+				camera.look_at(_cam_look.lerp(pv.pos + Vector3(0, 0.6, 0), e), Vector3.UP)
+				want_fov = lerpf(want_fov, 74.0, e)
 
 	# 抖动（撞击积累 + 草地颠簸）
 	var rumble := clampf(absf(pv.vf) * 0.006, 0.0, 0.4) if pv.surface == "grass" else 0.0
 	shake = maxf(shake * exp(-3.2 * dt), rumble)
 	if shake > 0.002:
-		var a := shake * 0.22
+		# 车内档幅度减半：贴脸的仪表台会把同样位移放大成剧烈晃动
+		var a := shake * (0.11 if _cam_cockpit else 0.22)
 		camera.position += Vector3(
 			(randf() - 0.5) * a,
 			(randf() - 0.5) * a * 0.7,

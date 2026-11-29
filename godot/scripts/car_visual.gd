@@ -28,6 +28,15 @@ var _wing_full_kmh := 200.0         # 全展开阈值
 var _wing_brake_kmh := 60.0         # 低于此速急刹不做气动刹车
 var _aero_mats: Array = []          # 碳黑空力件材质名单：_apply_paint_gloss 遍历时跳过
 
+# ---- 程序化内饰（车内视角档配套；件名一律 Cockpit* 前缀避开 test_aero 的
+# Wing*/Aero* 名字域）----
+var cockpit_wheel_pivot: Node3D = null   # 方向盘总成枢轴（转向联动只转它）
+var cockpit_eye_local := Vector3.ZERO    # 车内机位眼点（CarVisual 本地系，主驾 H 点上后方）
+var _cockpit_glass_nodes: Array = []     # 老 GLB 车玻璃网格（材质名 GlassDark，车内档隐藏）
+var _cockpit_glass_mats: Array = []      # 风刃舱罩覆写材质（车内档临时降 alpha）
+var _cockpit_glass_alpha := 0.0          # 舱罩原 alpha（退出还原用）
+var _cockpit_view_on := false            # 车内视角缓存态（set_cockpit_view 幂等开关）
+
 
 static func available_model_ids() -> Array:
 	var out: Array = []
@@ -38,7 +47,11 @@ static func available_model_ids() -> Array:
 	return out
 
 
-static func create(model_id: String, color: Color, accent: Color) -> CarVisual:
+## with_cockpit：是否建程序化内饰（车内视角档配套）。玩家/AI 赛车建；
+## 漫游交通车/警车池（npc_traffic 全 gt3，只被从外面看）豁免——
+## 每车约 45 个节点 ×24 辆纯浪费，显式决策不建（评审成本核算遗留）。
+static func create(model_id: String, color: Color, accent: Color,
+		with_cockpit := true) -> CarVisual:
 	var cv := CarVisual.new()
 	var def: Dictionary = TrackData.model_by_id(model_id)
 	var built := false
@@ -49,6 +62,8 @@ static func create(model_id: String, color: Color, accent: Color) -> CarVisual:
 		built = cv._build_from_glb(def, color, accent)
 	if not built:
 		cv._build_fallback(color, accent)
+	if with_cockpit:
+		cv._build_interior(def, accent)
 	cv._apply_paint_gloss()
 	# 车底软阴影
 	cv._add_blob_shadow()
@@ -278,6 +293,246 @@ func _build_aero(def: Dictionary, aabb: AABB, body: Node3D) -> void:
 	_wing_rest_y = wing_pivot.position.y
 
 
+# ---------------- 程序化内饰（车内视角档配套） ----------------
+# 视觉规格锚定 .zcode/cockpit-refs/ 三张实拍参考：Z06 驾驶舱（碳黑平底方向盘、
+# 12 点红标条、仪表罩数字屏、多层仪表台）、法拉利桶椅（灰黑皮革+横向缝线褶）、
+# 驾驶员 POV 构图（方向盘下缘压画面下部、仪表越过轮圈上缘可见）。
+# 三层材质分工：仪表台/中控=碳黑承「硬」、座椅/门板/轮圈=皮纹哑光承「软」、
+# 缝线条与 12 点标条=accent 加深色窄色块勾边——近黑但不死黑、有方向性。
+# 全部按整车 AABB 比例落位、挂 body_pivot 随车身俯仰/侧倾/颠簸（与眼点
+# cockpit_eye_local 同刚体不脱节）；材质全登记 _aero_mats 保哑光不吃亮漆。
+func _build_interior(def: Dictionary, accent: Color) -> void:
+	var aabb := _tree_aabb(self)
+	var hl := aabb.size.z * 0.5     # 车长半轴（车头 +Z）
+	var hw := aabb.size.x * 0.5     # 半车宽
+	var hh := aabb.size.y           # 车高
+	var roof_y: float = aabb.position.y + hh
+	var open_cockpit: bool = def.get("open_cockpit", false)
+
+	var carbon := StandardMaterial3D.new()
+	carbon.albedo_color = Color("#16181c")
+	carbon.metallic = 0.35
+	carbon.roughness = 0.55
+	var leather := StandardMaterial3D.new()
+	leather.albedo_color = Color("#24262c")   # 略提亮：舱内件被车壳罩在阴影里，
+	leather.roughness = 0.85                  # 素材再暗就整片死黑（实拍迭代结论）
+	var stitch := StandardMaterial3D.new()
+	# accent 加深做缝线/标条；深色 accent（雪鹰 #20242c 等）加深后没对比度，
+	# 改提亮——色块勾边在任何队色下都得可读（打满转角一眼可读是功能需求）
+	var stitch_c: Color = accent.darkened(0.35)
+	if stitch_c.get_luminance() < 0.22:
+		stitch_c = accent.lightened(0.55)
+	stitch.albedo_color = stitch_c
+	stitch.roughness = 0.7
+	var screen := StandardMaterial3D.new()
+	screen.albedo_color = Color("#0a1418")
+	screen.emission_enabled = true
+	screen.emission = Color("#1d4a5a")
+	screen.emission_energy_multiplier = 2.6
+	for m in [carbon, leather, stitch, screen]:
+		_aero_mats.append(m)
+
+	var body := body_pivot
+	# 离地坐标 → body 本地坐标（_build_aero 的 add 闭包同口径：减父节点 y）
+	# chamfer 可显式传：缝线条/屏面等薄件要小倒角保持色块锐利（默认自动值
+	# 按车级钳 15~60mm，对 12~20mm 薄件会把整件倒成圆棒）
+	var ck := func(name: String, size: Vector3, ground_pos: Vector3,
+			mat: Material, rot_deg: Vector3 = Vector3.ZERO,
+			chamfer: float = -1.0) -> MeshInstance3D:
+		var mi := _chamfer_box(body, mat, size,
+				ground_pos - Vector3(0, body.position.y, 0), rot_deg, chamfer)
+		mi.name = name
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		return mi
+
+	# 左舵布置：主驾在 FL 轮同侧（读枢轴 x 符号；Tripo 整壳车无轮取 +X）
+	var side_l := 1.0
+	if wheels.has("FL") and wheels["FL"].pivot.position.x != 0.0:
+		side_l = signf(wheels["FL"].pivot.position.x)
+	var driver_x: float = side_l * minf(hw * 0.42, 0.40)
+	# 主驾 H 点：座盆离地高钳 0.42~0.62，z 取前后轮毂中点再后移 0.15
+	var h_y: float = clampf(hh * 0.42, 0.42, 0.62)
+	var h_z := -hl * 0.10
+	if wheels.has("FL") and wheels.has("RL"):
+		h_z = (wheels["FL"].pivot.position.z + wheels["RL"].pivot.position.z) * 0.5 - 0.15
+
+	# 车内机位眼点：H 点上 0.62m 后 0.10m，钳顶棚下 0.12m（开轮车头露出
+	# 车体是正确姿态，不钳）
+	var eye_y: float = h_y + 0.62
+	if not open_cockpit:
+		eye_y = minf(eye_y, roof_y - 0.12)
+	cockpit_eye_local = Vector3(driver_x, eye_y, h_z - 0.10)
+
+	# 舱内补光：内饰件全被车壳罩在阴影里，正午太阳也照不进舱（实拍实测
+	# 下三分之一画面亮度 14~40/255 整片死黑）。一盏低强度暖色 Omni 挂
+	# body_pivot 随车身动，只照 3m 内——白天外观上无感，舱内恢复层次。
+	var lamp := OmniLight3D.new()
+	lamp.name = "CockpitLight"
+	lamp.position = Vector3(driver_x * 0.5, h_y + 0.72, h_z - 0.05) \
+			- Vector3(0, body.position.y, 0)
+	lamp.light_color = Color(1.0, 0.94, 0.85)
+	lamp.light_energy = 3.5
+	lamp.omni_range = 3.2
+	lamp.shadow_enabled = false
+	body.add_child(lamp)
+
+	# ---- 仪表台（上层 cowl 前倾 12° 罩仪表 + 主立面 + 下探膝部块，三层）----
+	var dash_z: float = h_z + 0.80
+	if open_cockpit:
+		# 开轮无顶变体：窄低 cowl 小仪表罩（F1 式），不建膝部块/中控——
+		# 三层宽仪表台会把鼻锥前翼全挡住（formula 实拍迭代结论）
+		ck.call("CockpitDash", Vector3(hw * 0.95, 0.10, 0.26),
+				Vector3(0, h_y + 0.20, dash_z - 0.04), carbon)
+		ck.call("CockpitBinnacle", Vector3(0.24, 0.08, 0.10),
+				Vector3(driver_x, h_y + 0.30, dash_z - 0.02), carbon)
+		ck.call("CockpitScreen", Vector3(0.20, 0.06, 0.014),
+				Vector3(driver_x, h_y + 0.295, dash_z - 0.075), screen,
+				Vector3.ZERO, 0.004)
+	else:
+		ck.call("CockpitDash", Vector3(hw * 1.7, 0.22, 0.34),
+				Vector3(0, h_y + 0.30, dash_z - 0.09), carbon)
+		ck.call("CockpitCowl", Vector3(hw * 1.7, 0.10, 0.30),
+				Vector3(0, h_y + 0.44, dash_z - 0.01), carbon, Vector3(12.0, 0, 0))
+		ck.call("CockpitKnee", Vector3(hw * 1.6, 0.16, 0.16),
+				Vector3(0, h_y + 0.03, dash_z - 0.21), carbon)
+		# 仪表罩 + 内嵌微光数字屏（正对方向盘）
+		ck.call("CockpitBinnacle", Vector3(0.30, 0.10, 0.12),
+				Vector3(driver_x, h_y + 0.56, dash_z + 0.01), carbon)
+		ck.call("CockpitScreen", Vector3(0.26, 0.075, 0.016),
+				Vector3(driver_x, h_y + 0.55, dash_z - 0.055), screen,
+				Vector3.ZERO, 0.004)
+		# ---- 中控通道：两座之间长倒角盒 + 顶面缝线饰条 ----
+		ck.call("CockpitConsole", Vector3(0.30, 0.18, 0.90),
+				Vector3(0, h_y + 0.10, h_z + 0.12), carbon)
+		ck.call("CockpitConsoleTrim", Vector3(0.22, 0.014, 0.78),
+				Vector3(0, h_y + 0.198, h_z + 0.12), stitch, Vector3.ZERO, 0.004)
+
+	# ---- 转向柱 + 方向盘总成（全舱辨识度最高件）----
+	# 柱从仪表台以 25° 倾角伸向盘心；枢轴欧拉 YXZ 分解下倾角进 rotation.x、
+	# 自转进 rotation.z——盘绕自身柱轴转（写 rotation.y 是绕竖直轴横甩总成）
+	var wheel_c := Vector3(driver_x, h_y + 0.35, h_z + 0.62)
+	ck.call("CockpitColumn", Vector3(0.06, 0.06, 0.30),
+			wheel_c + Vector3(0, 0.063, 0.136), carbon, Vector3(-25.0, 0, 0))
+	cockpit_wheel_pivot = Node3D.new()
+	cockpit_wheel_pivot.name = "CockpitWheelPivot"
+	cockpit_wheel_pivot.position = wheel_c - Vector3(0, body.position.y, 0)
+	cockpit_wheel_pivot.rotation_degrees = Vector3(-25.0, 0, 0)
+	body.add_child(cockpit_wheel_pivot)
+	var rim_r: float = clampf(hh * 0.155, 0.16, 0.21)   # 轮圈外径按车钳
+	var rim := MeshInstance3D.new()
+	rim.name = "CockpitWheelRim"
+	var torus := TorusMesh.new()
+	torus.inner_radius = rim_r - 0.021
+	torus.outer_radius = rim_r
+	torus.rings = 28
+	torus.ring_segments = 10
+	torus.material = leather
+	rim.mesh = torus
+	rim.rotation.x = PI / 2.0   # TorusMesh 轴沿 Y → 转到枢轴 Z（盘面法线）
+	rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	cockpit_wheel_pivot.add_child(rim)
+	var wp := func(name: String, size: Vector3, pos: Vector3,
+			mat: Material, chamfer: float = -1.0) -> MeshInstance3D:
+		var mi := _chamfer_box(cockpit_wheel_pivot, mat, size, pos,
+				Vector3.ZERO, chamfer)
+		mi.name = name
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		return mi
+	# 9/3 横辐 + 6 点加宽平底条（Z06 平底特征）+ 中心毂 + 12 点标条
+	wp.call("CockpitSpokeH", Vector3(rim_r * 1.9, 0.035, 0.03),
+			Vector3(0, 0.004, 0), carbon)
+	wp.call("CockpitSpokeFlat", Vector3(0.20, 0.05, 0.03),
+			Vector3(0, -rim_r + 0.048, 0), carbon)
+	wp.call("CockpitHub", Vector3(0.09, 0.09, 0.05), Vector3.ZERO, carbon)
+	wp.call("CockpitMark12", Vector3(0.024, 0.052, 0.032),
+			Vector3(0, rim_r - 0.026, 0.006), stitch, 0.006)
+
+	# ---- 座椅×2（桶椅 8 件：座盆/靠背/头枕/双侧 bolster×2 对 + 缝线条）----
+	for sx in [driver_x, -driver_x]:
+		var base := "CockpitSeat" + ("L" if sx > 0.0 else "R")
+		ck.call(base, Vector3(0.50, 0.14, 0.52), Vector3(sx, h_y, h_z), leather)
+		ck.call(base + "Back", Vector3(0.48, 0.62, 0.13),
+				Vector3(sx, h_y + 0.33, h_z - 0.29), leather, Vector3(-12.0, 0, 0))
+		var head_top: float = minf(h_y + 0.98, roof_y - 0.03)
+		ck.call(base + "Head", Vector3(0.24, 0.16, 0.10),
+				Vector3(sx, head_top - 0.08, h_z - 0.375), leather, Vector3(4.0, 0, 0))
+		for b in 2:   # 座盆两侧 + 靠背两侧的侧 bolster（桶椅包覆感）
+			var bo_x: float = sx + (0.245 if b == 0 else -0.245)
+			ck.call(base + "BoC%d" % b, Vector3(0.06, 0.09, 0.46),
+					Vector3(bo_x, h_y + 0.06, h_z + 0.01), leather)
+			ck.call(base + "BoB%d" % b, Vector3(0.06, 0.50, 0.10),
+					Vector3(bo_x * 0.97, h_y + 0.34, h_z - 0.225), leather)
+		# 靠背中央 + 头枕正面的 accent 缝线条（参考图最强辨识点）
+		ck.call(base + "StitchB", Vector3(0.02, 0.54, 0.016),
+				Vector3(sx, h_y + 0.33, h_z - 0.222), stitch, Vector3.ZERO, 0.004)
+		ck.call(base + "StitchH", Vector3(0.18, 0.016, 0.012),
+				Vector3(sx, head_top - 0.08, h_z - 0.369), stitch, Vector3.ZERO, 0.003)
+
+	# ---- 门板衬 + 扶手 + 缝线（开轮车只留低门槛衬）----
+	if open_cockpit:
+		for sx in [hw - 0.10, -(hw - 0.10)]:
+			ck.call("CockpitSill" + ("L" if sx > 0.0 else "R"),
+					Vector3(0.08, 0.18, 1.10), Vector3(sx, h_y + 0.02, h_z), leather)
+	else:
+		for sx in [hw - 0.055, -(hw - 0.055)]:
+			var dn := "CockpitDoor" + ("L" if sx > 0.0 else "R")
+			var in_x: float = sx - signf(sx) * 0.045
+			ck.call(dn, Vector3(0.05, 0.55, 1.10),
+					Vector3(sx, h_y + 0.28, h_z), leather)
+			ck.call(dn + "Arm", Vector3(0.09, 0.06, 0.55),
+					Vector3(in_x, h_y + 0.33, h_z - 0.12), leather)
+			ck.call(dn + "Trim", Vector3(0.012, 0.012, 1.02),
+					Vector3(in_x, h_y + 0.46, h_z), stitch, Vector3.ZERO, 0.003)
+		# A 柱衬：仪表台两角起后倾 28° 的细杆
+		for sx in [hw * 0.82, -hw * 0.82]:
+			ck.call("CockpitPillar" + ("L" if sx > 0.0 else "R"),
+					Vector3(0.07, 0.95, 0.07),
+					Vector3(sx, h_y + 0.72, h_z + 0.28), carbon, Vector3(-28.0, 0, 0))
+
+	# 顶棚衬：座椅+头枕之上还要留 0.35m 净空，不足（低顶车）宁可不建防穿顶
+	if not open_cockpit and roof_y - (h_y + 0.98) > 0.35:
+		ck.call("CockpitRoofliner", Vector3(hw * 1.5, 0.03, 1.30),
+				Vector3(0, roof_y - 0.045, h_z - 0.10), leather)
+	# 座舱底板：兜住 Tripo 整壳车车内视角的看穿地面
+	ck.call("CockpitFloor", Vector3(hw * 1.8, 0.03, 1.60),
+			Vector3(0, h_y - 0.17, h_z), carbon)
+
+
+## 车内视角玻璃处理（只作用玩家车，AI/交通车外观不受影响）：
+## 老 5 台 GLB 车按材质名 GlassDark 隐藏对应 MeshInstance3D（材质名匹配遍历
+## 先例 :120）；风刃 CanopyF/M 覆写材质临时把 alpha 降到 0.25；Tripo 整壳车
+## 背面剔除本就看穿，无操作。幂等：缓存态没变直接返回，收集只在首次进车内做。
+func set_cockpit_view(active: bool) -> void:
+	if active == _cockpit_view_on:
+		return
+	_cockpit_view_on = active
+	if active and _cockpit_glass_nodes.is_empty() and _cockpit_glass_mats.is_empty():
+		var stack: Array = [self]
+		while not stack.is_empty():
+			var n = stack.pop_back()
+			stack.append_array(n.get_children())
+			if not (n is MeshInstance3D):
+				continue
+			var mi := n as MeshInstance3D
+			if mi.name == "CanopyF" or mi.name == "CanopyM":
+				var gm := mi.get_active_material(0) as StandardMaterial3D
+				if gm != null and gm.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA:
+					_cockpit_glass_mats.append(gm)
+					_cockpit_glass_alpha = gm.albedo_color.a
+				continue
+			if mi.mesh == null:
+				continue
+			for i in mi.mesh.get_surface_count():
+				var mat := mi.get_active_material(i)
+				if mat != null and String(mat.resource_name) == "GlassDark":
+					_cockpit_glass_nodes.append(mi)
+					break
+	for mi in _cockpit_glass_nodes:
+		mi.visible = not active
+	for gm in _cockpit_glass_mats:
+		gm.albedo_color.a = 0.25 if active else _cockpit_glass_alpha
+
+
 func _tree_aabb(n: Node) -> AABB:
 	var total := AABB()
 	var first := true
@@ -329,6 +584,14 @@ func animate(dt: float, vf: float, steer_vis: float, braking: bool) -> void:
 				1.0 if braking and kmh > _wing_brake_kmh else 0.0, dt / 0.12)
 		wing_pivot.position.y = _wing_rest_y + _wing_t * 0.13 + _wing_ab * 0.02
 		wing_blade.rotation.x = _wing_rest_rx + _wing_t * 0.56 + _wing_ab * 0.50
+
+	# ---- 方向盘联动（车内档配套；未建内饰的车 cockpit_wheel_pivot 为 null 整段跳过）----
+	# 转角 = −(steer_vis / STEER_MAX)·180°：前轮打满对应盘面 ±180°（街机可读性
+	# 取建议区间上沿）。负号：枢轴 local +Z 沿柱指向仪表台（背离驾驶位），从
+	# 驾驶位看绕 +Z 正向是顺时针，左打轮（steer_vis>0）应为逆时针。steer_vis
+	# 在 vehicle.gd 已带 12/s damp，平滑与松手回正免费，这里不加滤波器。
+	if cockpit_wheel_pivot != null:
+		cockpit_wheel_pivot.rotation.z = -(steer_vis / Tuning.STEER_MAX) * PI
 
 
 # ---------------- 倒角件引擎（移植自 huodai hd_gunlib 的 7 符号闭包） ----------------
