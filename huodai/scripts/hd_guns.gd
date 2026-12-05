@@ -356,6 +356,7 @@ var world            # 世界（鸭子类型：wall_hit / ground_height）
 var audio            # HDAudio（play_shot/play_reload）
 var tracers          # TracerPool 实例（main 创建传入，本模块 setup+tick）
 var soldiers = null  # HDSoldiers 实例（main 注入）：raycast 用它的 battlefield 契约
+var _bullets: Array = []   # 飞行中的弹丸（枪口初速机制，见 try_fire/_tick_bullets）
 var targets = null   # HDTargets 实例（main 注入）：命中时直接调 targets.on_hit(i) 倒靶计分
 var scope_provider: Callable   # main 注入 func(gun_id)->Dictionary{"kind","zoom"}
 var reserve_provider: Callable # main 注入 func(gun_id)->int：备弹弹药源（极致备弹经济，stash 库存）
@@ -519,6 +520,7 @@ func enter(loadout: Dictionary) -> void:
 	# _wing_hand 同规矩（引用不清、动态清零，翼角复位在 _equip 接管时做）
 	_hide_hand()
 	_hide_wing_hand()
+	_bullets.clear()   # 换场/重置：飞行中弹丸清空（曳光 hide_all 同帧收）
 	if tracers != null:
 		tracers.hide_all()
 	for s in _im_pool:
@@ -586,6 +588,7 @@ func enter(loadout: Dictionary) -> void:
 
 func update(dt: float) -> void:
 	_tick_fx(dt)
+	_tick_bullets(dt)
 	if player == null or player.dead or player.cam == null:
 		return
 	# 本帧相机摆位先钉进 vm 相机（幂等，同帧重复同步零代价）：try_fire 的
@@ -3111,8 +3114,8 @@ func try_fire() -> void:
 		flash_env.light_energy = flash.light_energy
 		flash_env.visible = true
 		flash_env.position = flash.position   # 同相机局部坐标=同世界位置（sync_vm 不变量）
-	# 射线：相机 from、-Z 前向、右/上基向量抖动 spread（每颗弹丸独立判定）
-	var from: Vector3 = player.cam.global_position
+	# 射向：相机 -Z 前向、右/上基向量抖动 spread（每颗弹丸独立判定）；
+	# 弹丸出膛点=枪口（muzzle_world），伤害与落点全部延迟到弹丸抵达才结算
 	var base_dir: Vector3 = -player.cam.global_transform.basis.z
 	var wear_mul := _dur_mul()
 	var spread: float = float(_g.get("spread", 0.0)) * lerpf(1.0, ADS_SPREAD, _ads) * wear_mul
@@ -3130,27 +3133,27 @@ func try_fire() -> void:
 		dmg *= HDData.SUP_DMG_MUL
 	var right: Vector3 = player.cam.global_transform.basis.x
 	var up: Vector3 = player.cam.global_transform.basis.y
+	# 弹丸飞行（2026-12-05 枪口初速机制）：不再瞬发结算——每颗弹丸以
+	# GUNS["mv"]（枪口初速 m/s，三角洲面板口径：AS Val 300 为回声赛季实锤，
+	# 其余按真实弹道口径）逐帧推进（_tick_bullets），段射线查命中，命中按
+	# 原链结算；飞行中目标可以走掉=远距离打移动目标要提前量；射程耗尽消失。
+	# 曳光与弹丸同速同命（spawn_bullet 句柄，命中由 _bullet_hit 收尾补火花）。
+	# 伤害/弹种/甲伤全部取开火时快照（飞行途中切枪/换弹不改已出手弹丸）。
+	var mv: float = float(_g.get("mv", 800.0))
+	var muzzle: Vector3 = muzzle_world()
 	for p in pellets:
 		var jitter := Vector3(randf() - 0.5, randf() - 0.5, randf() - 0.5) * spread * 2.0
 		var pdir := (base_dir + right * jitter.x + up * jitter.y).normalized()
-		var h := raycast_all(from, pdir, max_r)
-		var kind := str(h.get("type", ""))
-		var end: Vector3 = from + pdir * max_r if kind == "" else Vector3(h["point"])
+		var t_ad: float = 0.0 if int(ammo.get("pen", 2)) >= 90 \
+				else float(_g.get("ad", 0.0))
+		var b: Dictionary = {"pos": muzzle, "dir": pdir, "vel": mv,
+				"left": max_r, "dmg": dmg,
+				"dmg_mul": float(ammo.get("dmg_mul", 1.0)),
+				"t_ad": t_ad, "pen": int(ammo.get("pen", 2)),
+				"tr_h": {"i": -1, "tok": -1}}
 		if tracers != null:
-			tracers.spawn(muzzle_world(), end, kind != "")
-		if kind == "soldier_head" or kind == "soldier":
-			# 伤害在此结算：爆头 ×2
-			var head := kind == "soldier_head"
-			var hd: float = dmg * (HEADSHOT_MUL if head else 1.0)
-			hit_enemy.emit(kind, int(h["i"]), end, hd, head)
-		elif kind == "target" and targets != null:
-			# 血量+护甲制（2026-11-01）：弹种倍率/穿透与士兵结算同源；
-			# 双头弹 pen≥90 = 无视护甲直伤（ad 0 不磨损假人甲）
-			var t_ad: float = 0.0 if int(ammo.get("pen", 2)) >= 90 \
-					else float(_g.get("ad", 0.0))
-			targets.on_hit(int(h["i"]), dmg * float(ammo.get("dmg_mul", 1.0)),
-					t_ad, int(ammo.get("pen", 2)))
-		# 墙/落空：只画曳光+火花（tracer on_arrive 出火花）
+			b["tr_h"] = tracers.spawn_bullet(muzzle, pdir, mv, max_r)
+		_bullets.append(b)
 	fired.emit()
 	_on_shot_fx()
 	# 引擎联动（2026-11-20 极光魅影「点火感」——定案：开火时气缸小幅颤动）：
@@ -3489,6 +3492,53 @@ func switch_slot() -> void:
 ## 返回统一契约 {"type","i","d","point"}；type=="" = 全落空（point=远端点）。
 ## world.wall_hit 鸭子类型：HDWorld 返回命中距离（float，无墙 = max_d），
 ## 兼容直接返回命中字典的实现
+func bullets_alive() -> int:
+	return _bullets.size()
+
+
+## 弹丸逐帧推进（2026-12-05 枪口初速机制）：每颗弹丸 vel（=GUNS mv，枪口
+## 初速 m/s）× dt 前进一段，段射线查命中（raycast_all：墙/士兵/靶全是线段
+## 判定，弹速再快也不隧道）；命中即按原链结算并死掉，飞行中目标可以走掉
+## =远距离打移动目标要提前量（三角洲同款手感）；射程耗尽自然消失。
+## 帧序：update 头部调用（main 的菜单/暂停门在 update 之上，弹丸随游戏冻结）
+func _tick_bullets(dt: float) -> void:
+	if _bullets.is_empty():
+		return
+	var alive: Array = []
+	for b_v in _bullets:
+		var b: Dictionary = b_v
+		var step: float = minf(float(b["vel"]) * dt, float(b["left"]))
+		var h := raycast_all(Vector3(b["pos"]), Vector3(b["dir"]), step)
+		if str(h.get("type", "")) != "":
+			_bullet_hit(b, h)
+			continue   # 弹丸死亡（曳光在 _bullet_hit 里收尾补火花）
+		b["pos"] = Vector3(b["pos"]) + Vector3(b["dir"]) * step
+		b["left"] = float(b["left"]) - step
+		if float(b["left"]) > 0.0:
+			alive.append(b)
+		# 射程耗尽：曳光由 tracer_pool.tick 飞满自灭（无火花），弹丸直接消失
+	_bullets = alive
+
+
+## 弹丸命中结算（原 try_fire 瞬发链原样搬移，dmg/弹种/甲伤全部取开火时
+## 快照——飞行途中切枪/换弹不改变已出手弹丸的杀伤）
+func _bullet_hit(b: Dictionary, h: Dictionary) -> void:
+	var kind := str(h.get("type", ""))
+	var end: Vector3 = Vector3(h["point"])
+	if tracers != null:
+		tracers.stop_bullet(b["tr_h"], end, true)   # 命中补火花（墙/人同旧口径）
+	if kind == "soldier_head" or kind == "soldier":
+		# 伤害在此结算：爆头 ×2
+		var head := kind == "soldier_head"
+		var hd: float = float(b["dmg"]) * (HEADSHOT_MUL if head else 1.0)
+		hit_enemy.emit(kind, int(h["i"]), end, hd, head)
+	elif kind == "target" and targets != null:
+		# 血量+护甲制（2026-11-01）：弹种倍率/穿透与士兵结算同源；
+		# 双头弹 pen≥90 = 无视护甲直伤（ad 0 不磨损假人甲）
+		targets.on_hit(int(h["i"]), float(b["dmg"]) * float(b["dmg_mul"]),
+				float(b["t_ad"]), int(b["pen"]))
+
+
 func raycast_all(from: Vector3, dir: Vector3, max_d: float) -> Dictionary:
 	var best := {"type": "", "i": -1, "d": max_d, "point": from + dir * max_d}
 	var cands: Array = []

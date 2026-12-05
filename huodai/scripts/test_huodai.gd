@@ -5402,6 +5402,69 @@ func _run() -> void:
 	zq_STK.armor_buy_lv = 0
 	zq_STK.save()
 
+	# ---- 枪口初速机制（2026-12-05）：子弹真实飞行，初速越低飞得越慢 ----
+	# 三角洲口径：AS Val 基础初速 300 m/s（回声赛季 330→300 实锤），其余按
+	# 真实弹道口径给值；机制=弹丸逐帧推进+段射线命中（不再瞬发结算）
+	check("初速表 AS Val=300（三角洲回声赛季面板）",
+			is_equal_approx(float(Guns.gun_by_id("asval")["mv"]), 300.0),
+			"mv=%s" % str(Guns.gun_by_id("asval").get("mv")))
+	var mv_bad: Array = []
+	for g_mv in Guns.GUNS:
+		if bool(g_mv.get("melee", false)):
+			continue   # 匕首无弹道
+		var mv_v: float = float(g_mv.get("mv", 0.0))
+		if mv_v < 250.0 or mv_v > 1000.0:
+			mv_bad.append("%s=%s" % [str(g_mv["id"]), str(mv_v)])
+	check("全枪册 mv 表完整（250~1000 m/s 合理带内）", mv_bad.is_empty(), str(mv_bad))
+	# 飞行实证：靶场朝射线落点开火——弹丸「在飞」（非瞬发）且按初速对表落地
+	main._enter_range()
+	await frames(6)
+	main.stash.loadout = {"primary": "m4a1", "secondary": "pistol"}
+	main._enter_range()
+	await frames(6)
+	main.guns._equip("primary")
+	main.player.pitch = 0.0
+	main.player.update(1.0 / 60.0)
+	var eye_f: Vector3 = main.player.cam.global_position
+	var fdir_f: Vector3 = -main.player.cam.global_transform.basis.z
+	var wh_f: Dictionary = main.guns.raycast_all(eye_f, fdir_f, 250.0)
+	var wall_d: float = float(wh_f["d"])
+	check("靶场射线有落点（弹道测试前提）", wall_d < 250.0, "d=%.1f" % wall_d)
+	var dt_f: float = 1.0 / 60.0
+	main.guns.ammo = 30
+	main.guns.fire_cd = 0.0
+	main.guns.try_fire()
+	check("开火后弹丸在飞（不再瞬发结算）", main.guns.bullets_alive() >= 1,
+			"n=%d" % main.guns.bullets_alive())
+	var exp_m4: int = int(ceil(wall_d / 880.0 / dt_f))
+	var fr_m4: int = 0
+	while main.guns.bullets_alive() > 0 and fr_m4 < exp_m4 + 40:
+		main.guns.update(dt_f)
+		fr_m4 += 1
+	check("m4a1 弹丸按初速落地（帧数≈距离/880/帧长）",
+			fr_m4 >= exp_m4 - 2 and fr_m4 <= exp_m4 + 2,
+			"frames=%d exp=%d d=%.1f" % [fr_m4, exp_m4, wall_d])
+	check("m4a1 弹丸全部落地清空", main.guns.bullets_alive() == 0)
+	# asval（300 m/s）同一落点飞得更慢：期望帧数 ≈ 2.93×
+	main.stash.loadout = {"primary": "asval", "secondary": "pistol"}
+	main._enter_range()
+	await frames(6)
+	main.guns._equip("primary")
+	main.player.pitch = 0.0
+	main.player.update(1.0 / 60.0)
+	main.guns.ammo = 40
+	main.guns.fire_cd = 0.0
+	main.guns.try_fire()
+	var exp_av: int = int(ceil(wall_d / 300.0 / dt_f))
+	var fr_av: int = 0
+	while main.guns.bullets_alive() > 0 and fr_av < exp_av + 60:
+		main.guns.update(dt_f)
+		fr_av += 1
+	check("asval 弹丸更慢（300 m/s 落地帧数对表）",
+			fr_av >= exp_av - 2 and fr_av <= exp_av + 2,
+			"frames=%d exp=%d" % [fr_av, exp_av])
+	main._back_to_lobby()
+
 	print("[huodai] %s（失败 %d 项）" % ["ALL PASS" if fails == 0 else "FAILED", fails])
 	main.free()
 	quit(0 if fails == 0 else 1)
