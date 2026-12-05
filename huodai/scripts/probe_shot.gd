@@ -1686,7 +1686,7 @@ func _initialize() -> void:
 	for gid in ["mp5", "p90", "uzi", "vector", "m4a1", "akm", "scarh", "mk4",
 			"m250", "mp7", "m14", "asval", "k416", "an94", "sr25", "k437",
 			"qcq171", "tenglong", "ash12", "qjb201", "mcxlt", "m3", "ar57",
-			"knife", "pistol", "smg", "rifle", "shotgun", "sniper"]:
+			"knife", "pistol", "smg", "rifle", "shotgun", "fs12", "awm", "sniper"]:
 		if not main.stash.guns_owned.has(gid):
 			main.stash.guns_owned.append(gid)
 		main.stash.loadout = {"primary": gid, "secondary": "pistol"}
@@ -1751,7 +1751,7 @@ func _initialize() -> void:
 	for gid0 in ["mp5", "p90", "uzi", "vector", "m4a1", "akm", "scarh", "mk4",
 			"m250", "mp7", "m14", "asval", "k416", "an94", "sr25", "k437",
 			"qcq171", "tenglong", "ash12", "qjb201", "mcxlt", "m3", "ar57",
-			"pistol", "smg", "rifle", "shotgun", "sniper"]:
+			"pistol", "smg", "rifle", "shotgun", "fs12", "awm", "sniper"]:
 		main.stash.loadout = {"primary": gid0, "secondary": "pistol"}
 		main._enter_range()
 		await frames(20)

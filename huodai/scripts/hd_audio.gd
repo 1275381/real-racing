@@ -78,6 +78,24 @@ const SHOT_TUNE := {
 		"tail": {"dur": 0.30, "bright": 0.42, "gain": 0.34},
 		"gain": 0.95,
 	},
+	# FS-12 霰弹：半自动 300rpm（编排方裁定 A 授权追加——蝶变时刻赛季
+	# 在册，img_01 面板直读；节奏比泵动 M870 快一档，宽轰略收）
+	"fs12": {
+		"click": {"freq": 2600.0, "dur": 0.009, "gain": 0.40},
+		"crack": {"dur": 0.058, "gain": 0.90},
+		"boom": {"freq": 104.0, "dur": 0.070, "tri": 0.65, "gain": 0.70},
+		"tail": {"dur": 0.28, "bright": 0.44, "gain": 0.30},
+		"gain": 0.88,
+	},
+	# AWM 狙击：.338 Lapua Magnum 长尾重轰（编排方裁定 A 授权追加——
+	# 狙击档对表 sniper， boom 更沉更长）
+	"awm": {
+		"click": {"freq": 3400.0, "dur": 0.008, "gain": 0.42},
+		"crack": {"dur": 0.060, "gain": 0.95},
+		"boom": {"freq": 92.0, "dur": 0.085, "tri": 0.62, "gain": 0.82},
+		"tail": {"dur": 0.38, "bright": 0.30, "gain": 0.38},
+		"gain": 1.0,
+	},
 	# 狙击：长尾重轰——最长尾音 + 重低频，响度顶格
 	"sniper": {
 		"click": {"freq": 3600.0, "dur": 0.008, "gain": 0.42},

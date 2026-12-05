@@ -2586,7 +2586,7 @@ func _run() -> void:
 	#     ≥ 8× 低模基线（走 _old5_build 分发入口，只数枪身、不含
 	#     _finish_gun 镜体件——口径同 #26/#27；弹匣走 hd_guns 缺省
 	#     动画匣契约，无 mag_of 覆盖，故无独立命名弹匣断言）
-	for gid in ["pistol", "smg", "rifle", "shotgun", "sniper"]:
+	for gid in ["pistol", "smg", "rifle", "shotgun", "fs12", "awm", "sniper"]:
 		var o5_root: Node3D = HDGuns._old5_build(gid)
 		var o5_verts: int = GUN_LIB.count_vertices(o5_root)
 		check("旧五枪 %s 高模顶点 ≥ POLY_MIN（8× 基线）" % gid,
@@ -2594,6 +2594,99 @@ func _run() -> void:
 			"verts=%d min=%d base=%d" % [o5_verts, int(GUN_LIB.POLY_MIN[gid]),
 				int(GUN_LIB.POLY_BASE[gid])])
 		o5_root.free()
+
+	# 28b. 三角洲 M870 重做专项（2026-12-05：霰弹枪按雷明顿 870 系程序化
+	#      重塑，id/存档兼容不动——购买/装配/弹匣数值链零改动，这里锁重做
+	#      契约）：
+	#      ① BL_GUNS 雷明顿 870 GLB 条目已摘除（shotgun 恒走 _old5_shotgun
+	#        程序化三角洲整枪，与 HD_NO_BL 开关无关）
+	#      ② 管供弹无盒匣类型正确：mag_of 动画匣隐（show=false）、手锚/掉匣
+	#        替身键在（6 发管式弹仓正下并行枪管，无弹匣井无盒匣）
+	#      ③ 简介射速「75发每分」与 cd 换算一致（60/0.8=75 精确，±1% 口径）
+	#      ④ 初速 mv=400 m/s（三角洲面板口径，枪口初速表单值锁）
+	#      ⑤ CENTAC 白铭牌真字 Label3D 在枪身裸树（_old5_shotgun ①，img_01
+	#        机匣铭牌；merge_unibody 对 Label3D 走 duplicate 重挂——29c 已有
+	#        顶点守恒链，这里只锁建模在位）
+	var m87_def: Dictionary = Guns.gun_by_id("shotgun")
+	check("M870 重做：BL_GUNS 雷明顿 870 条目已摘除（程序化路径恒走）",
+		not HDGuns.BL_GUNS.has("shotgun"))
+	var m87_mag: Dictionary = HDGuns._old5_mag_of("shotgun")
+	check("M870 管供弹无盒匣（动画匣隐 show=false + 手锚/替身键在）",
+		not bool(m87_mag.get("show", true)) and m87_mag.has("pos")
+			and m87_mag.has("size"),
+		"mag_of=%s" % str(m87_mag))
+	check("M870 简介射速 75发每分与 cd 换算一致（60/0.8=75 精确）",
+		str(m87_def["desc"]).contains("75发每分")
+			and absf(60.0 / float(m87_def["cd"]) - 75.0) / 75.0 <= 0.01,
+		"cd=%s rpm=%.1f" % [str(m87_def["cd"]), 60.0 / float(m87_def["cd"])])
+	check("M870 初速 mv=400（三角洲面板口径）",
+		is_equal_approx(float(m87_def.get("mv", 0.0)), 400.0),
+		"mv=%s" % str(m87_def.get("mv")))
+	var m87_root: Node3D = HDGuns._old5_shotgun()
+	var m87_labels: Array = m87_root.find_children("*", "Label3D", true, false)
+	var m87_centac := false
+	for lb_m87 in m87_labels:
+		if (lb_m87 as Label3D).text == "CENTAC":
+			m87_centac = true
+	check("M870 CENTAC 白铭牌真字 Label3D 在枪身裸树（img_01 机匣铭牌）",
+		m87_centac, "labels=%d" % m87_labels.size())
+	m87_root.free()
+
+	# 28c. FS-12 新增专项（2026-12-06 并册·旧五枪册第 6 把——顶点红线在
+	#      #28 循环内覆盖；这里锁新增契约）：
+	#      ① 新 id 无冲突：GUNS 表在册（fs12 全新 id，老档无该键=未拥有态）
+	#      ② 简介射速「300发每分」与 cd 换算一致（60/0.2=300 精确，±1%）
+	#      ③ 初速 mv=450（三角洲面板口径 img_01 直读）
+	#      ④ 管仓裸枪态：mag_of 动画匣隐 show=false（无外露弹匣——
+	#        img_01 裸枪形态；盒匣是改装形态语义不在本形态）
+	#      ⑤ 8 弹丸/发（面板 14×8 的 ×8——features 特征10）
+	var f12_def: Dictionary = Guns.gun_by_id("fs12")
+	check("FS-12 新 id 在册（GUNS 表）", f12_def.get("id", "") == "fs12")
+	check("FS-12 简介射速 300发每分与 cd 换算一致（60/0.2=300 精确）",
+		str(f12_def["desc"]).contains("300发每分")
+			and absf(60.0 / float(f12_def["cd"]) - 300.0) / 300.0 <= 0.01,
+		"cd=%s rpm=%.1f" % [str(f12_def["cd"]), 60.0 / float(f12_def["cd"])])
+	check("FS-12 初速 mv=450（三角洲面板口径）",
+		is_equal_approx(float(f12_def.get("mv", 0.0)), 450.0),
+		"mv=%s" % str(f12_def.get("mv")))
+	var f12_mag: Dictionary = HDGuns._old5_mag_of("fs12")
+	check("FS-12 管仓裸枪态（动画匣隐 show=false + 手锚/替身键在）",
+		not bool(f12_mag.get("show", true)) and f12_mag.has("pos")
+			and f12_mag.has("size"), "mag_of=%s" % str(f12_mag))
+	check("FS-12 8 弹丸/发（面板 ×8 弹丸数）",
+		int(f12_def.get("pellets", 0)) == 8)
+	var f12_root: Node3D = HDGuns._old5_fs12()
+	check("FS-12 XG-55 刻字 Label3D 在枪身裸树（img_01 机匣刻字）",
+		(f12_root.find_children("*", "Label3D", true, false) as Array).size() >= 1)
+	f12_root.free()
+
+	# 28d. AWM 新增专项（2026-12-06 并册·旧五枪册第 7 把，狙击类第二把
+	#      与 M700 并列——顶点红线在 #28 循环内覆盖；这里锁新增契约）：
+	#      ① 新 id 无冲突：GUNS 表在册（awm 全新 id，老档无该键=未拥有态）
+	#      ② 简介射速「50发每分」与 cd 换算一致（60/1.2=50 精确，±1%）
+	#      ③ 初速 mv=750（.338 Lapua Magnum 面板口径）
+	#      ④ 5 发盒式弹匣外露可见（img_01/03——mag_awm 命名节点建模，
+	#        动画匣隐）
+	#      ⑤ 原厂 8× 密位镜自带（builtin_scope zoom 8.0——非狙击枪绝不
+	#        自带倍率的纪律对狙击类不设限）
+	#      ⑥ .338 Lapua Magnum CALIBER 铭牌
+	var awm_def: Dictionary = Guns.gun_by_id("awm")
+	check("AWM 新 id 在册（GUNS 表）", awm_def.get("id", "") == "awm")
+	check("AWM 简介射速 50发每分与 cd 换算一致（60/1.2=50 精确）",
+		str(awm_def["desc"]).contains("50发每分")
+			and absf(60.0 / float(awm_def["cd"]) - 50.0) / 50.0 <= 0.01,
+		"cd=%s rpm=%.1f" % [str(awm_def["cd"]), 60.0 / float(awm_def["cd"])])
+	check("AWM 初速 mv=750（.338 Lapua Magnum 面板口径）",
+		is_equal_approx(float(awm_def.get("mv", 0.0)), 750.0),
+		"mv=%s" % str(awm_def.get("mv")))
+	var awm_mag: Node = HDGuns._old5_build("awm").find_child("mag_awm", true, false)
+	check("AWM 5 发盒式弹匣外露（mag_awm 命名节点建模+动画匣隐）",
+		awm_mag != null and not bool(HDGuns._old5_mag_of("awm").get("show", true)))
+	check("AWM 原厂 8× 密位镜自带（builtin_scope zoom 8.0 kind=sniper）",
+		str(awm_def.get("builtin_scope", {}).get("kind", "")) == "sniper"
+			and is_equal_approx(float(awm_def.get("builtin_scope", {}).get("zoom", 0.0)), 8.0))
+	check("AWM .338 Lapua Magnum CALIBER 铭牌",
+		Guns.caliber_of("awm") == ".338 Lapua Magnum")
 
 	# 29. 高模顶点红线：冲锋枪册六枪（mp5/p90/uzi/vector/mp7/qcq171，
 	#     HDGunLib 高模重建）逐把枪身根总顶点 ≥ 8× 低模基线（走 _smg_build
@@ -4024,11 +4117,10 @@ func _run() -> void:
 	check("骨架托后坐 -10% 进 _vy_mul（pitch 轴同乘）",
 		absf(main.guns._vy_mul() - 0.90) < 0.001,
 		"vy=%.4f" % main.guns._vy_mul())
-	# 程序化回退路径验证：sniper 不在 BL_GUNS（写实件是 PH 扫描模型，
-	# HD_NO_BL 只断 Blender 枪）——照 mk4 全自动枪管「工厂直调」先例，
-	# 直接调 legacy 枪匠 = 强制程序化枪身：原托替换（木托三件不建）+
-	# skel_stock 命名节点原位落成
-	OS.set_environment("HD_NO_BL", "1")
+	# 程序化路径验证（2026-12-06 M700 重做：sniper 的 bolt_action PH 扫描
+	# 件已从 PH_GUNS 摘除，程序化路径恒走、HD_NO_BL 豁免同步清理）——
+	# 照 mk4 全自动枪管「工厂直调」先例，直接调 legacy 枪匠：原托替换
+	# （Monte Carlo 木托三件不建）+ skel_stock 命名节点原位落成
 	OS.set_environment("HD_M14_MODS", "")
 	var skl_base: Node3D = HDGuns._old5_build_legacy("sniper")
 	var sklv_base: int = _mesh_verts(skl_base)
@@ -4039,7 +4131,6 @@ func _run() -> void:
 	var sklv_rep: int = _mesh_verts(skl_rep)
 	var skl_node_rep: bool = skl_rep.find_child("skel_stock", true, false) != null
 	skl_rep.free()
-	OS.set_environment("HD_NO_BL", "")
 	OS.set_environment("HD_M14_MODS", "")
 	check("程序化路径骨架托原托替换（skel_stock 节点在位 + 木托顶点差）",
 		(not skl_node_base) and skl_node_rep and sklv_rep != sklv_base,
@@ -5416,53 +5507,97 @@ func _run() -> void:
 		if mv_v < 250.0 or mv_v > 1000.0:
 			mv_bad.append("%s=%s" % [str(g_mv["id"]), str(mv_v)])
 	check("全枪册 mv 表完整（250~1000 m/s 合理带内）", mv_bad.is_empty(), str(mv_bad))
-	# 飞行实证：靶场朝射线落点开火——弹丸「在飞」（非瞬发）且按初速对表落地
+	# 飞行实证 v2（FS12 并册轮加固）：瞄「固定靶」开火——中道移动靶摆动横穿
+	# 视线轴的教训（eye ray 撞见 28.4m、弹丸到位时靶已摆走，帧数全错）：
+	# 固定靶永不移动=期望帧数恒可对表；靶距设 75m 拉开初速差；移动靶推远端
 	main._enter_range()
 	await frames(6)
 	main.stash.loadout = {"primary": "m4a1", "secondary": "pistol"}
 	main._enter_range()
 	await frames(6)
+	main.targets.set_range_dist(75.0)
+	main.targets.set_mover_dist(200.0)
 	main.guns._equip("primary")
+	# 选一条「固定靶」（swing=false，永不移动）并算瞄准角
+	var fx_i: int = -1
+	var fx_pos: Vector3 = Vector3.ZERO
+	var ti_f: int = 0
+	for tg_v in main.targets._targets:
+		var tg: Dictionary = tg_v
+		if not bool(tg["swing"]) and bool(tg["alive"]):
+			fx_i = ti_f
+			fx_pos = (tg["root"] as Node3D).position
+			break
+		ti_f += 1
+	check("找到固定靶（弹道测试前提）", fx_i >= 0)
 	main.player.pitch = 0.0
 	main.player.update(1.0 / 60.0)
-	var eye_f: Vector3 = main.player.cam.global_position
-	var fdir_f: Vector3 = -main.player.cam.global_transform.basis.z
-	var wh_f: Dictionary = main.guns.raycast_all(eye_f, fdir_f, 250.0)
-	var wall_d: float = float(wh_f["d"])
-	check("靶场射线有落点（弹道测试前提）", wall_d < 250.0, "d=%.1f" % wall_d)
 	var dt_f: float = 1.0 / 60.0
 	main.guns.ammo = 30
 	main.guns.fire_cd = 0.0
 	main.guns.try_fire()
 	check("开火后弹丸在飞（不再瞬发结算）", main.guns.bullets_alive() >= 1,
 			"n=%d" % main.guns.bullets_alive())
-	var exp_m4: int = int(ceil(wall_d / 880.0 / dt_f))
+	# 钉弹道（散布去随机）：刚出膛的弹丸钉到「枪口→固定靶心」标准射线——
+	# 飞行/碰撞/计时管线全真实，仅初始方向去随机（枪口出膛点与眼睛瞄准线
+	# 有 ~0.3m 平行偏置，75m 外擦着靶箱错过=hp 不掉，故钉向）。确认射线与
+	# 弹丸同源同向 → 帧数严格确定
+	var mz_f: Vector3 = main.guns.muzzle_world()
+	var dir_f: Vector3 = (fx_pos + Vector3(0, 1.05, 0) - mz_f).normalized()
+	var wh_f: Dictionary = main.guns.raycast_all(mz_f, dir_f, 250.0)
+	check("枪口→靶心射线命中该靶（type=target）",
+			str(wh_f.get("type", "")) == "target" and int(wh_f.get("i", -1)) == fx_i,
+			"type=%s i=%s d=%.1f" % [str(wh_f.get("type")), str(wh_f.get("i")), float(wh_f["d"])])
+	var bl_m4: Dictionary = main.guns._bullets[main.guns._bullets.size() - 1]
+	bl_m4["pos"] = mz_f
+	bl_m4["dir"] = dir_f
+	var eff_m4: float = float(wh_f["d"]) if str(wh_f.get("type", "")) != "" else 240.0
+	var exp_m4: int = int(ceil(eff_m4 / 880.0 / dt_f))
 	var fr_m4: int = 0
 	while main.guns.bullets_alive() > 0 and fr_m4 < exp_m4 + 40:
 		main.guns.update(dt_f)
 		fr_m4 += 1
-	check("m4a1 弹丸按初速落地（帧数≈距离/880/帧长）",
-			fr_m4 >= exp_m4 - 2 and fr_m4 <= exp_m4 + 2,
-			"frames=%d exp=%d d=%.1f" % [fr_m4, exp_m4, wall_d])
+	var hp_m4: float = float(main.targets._targets[fx_i]["hp"])
+	check("m4a1 弹丸按初速命中固定靶（帧数≈距离/880/帧长）",
+			fr_m4 >= exp_m4 - 2 and fr_m4 <= exp_m4 + 2 and hp_m4 < 100.0,
+			"frames=%d exp=%d d=%.1f hp=%.0f" % [fr_m4, exp_m4, eff_m4, hp_m4])
 	check("m4a1 弹丸全部落地清空", main.guns.bullets_alive() == 0)
-	# asval（300 m/s）同一落点飞得更慢：期望帧数 ≈ 2.93×
+	# asval（300 m/s）同一固定靶飞得更慢：期望帧数 ≈ 2.93×
 	main.stash.loadout = {"primary": "asval", "secondary": "pistol"}
 	main._enter_range()
 	await frames(6)
+	main.targets.set_range_dist(75.0)
+	main.targets.set_mover_dist(200.0)
 	main.guns._equip("primary")
+	fx_i = -1
+	ti_f = 0
+	for tg_v2 in main.targets._targets:
+		var tg2: Dictionary = tg_v2
+		if not bool(tg2["swing"]) and bool(tg2["alive"]):
+			fx_i = ti_f
+			fx_pos = (tg2["root"] as Node3D).position
+			break
+		ti_f += 1
 	main.player.pitch = 0.0
 	main.player.update(1.0 / 60.0)
 	main.guns.ammo = 40
 	main.guns.fire_cd = 0.0
 	main.guns.try_fire()
-	var exp_av: int = int(ceil(wall_d / 300.0 / dt_f))
+	var mz_a: Vector3 = main.guns.muzzle_world()
+	var dir_a: Vector3 = (fx_pos + Vector3(0, 1.05, 0) - mz_a).normalized()
+	var wh_a: Dictionary = main.guns.raycast_all(mz_a, dir_a, 250.0)
+	var bl_av: Dictionary = main.guns._bullets[main.guns._bullets.size() - 1]
+	bl_av["pos"] = mz_a
+	bl_av["dir"] = dir_a
+	var eff_av: float = float(wh_a["d"]) if str(wh_a.get("type", "")) != "" else 240.0
+	var exp_av: int = int(ceil(eff_av / 300.0 / dt_f))
 	var fr_av: int = 0
 	while main.guns.bullets_alive() > 0 and fr_av < exp_av + 60:
 		main.guns.update(dt_f)
 		fr_av += 1
 	check("asval 弹丸更慢（300 m/s 落地帧数对表）",
 			fr_av >= exp_av - 2 and fr_av <= exp_av + 2,
-			"frames=%d exp=%d" % [fr_av, exp_av])
+			"frames=%d exp=%d d=%.1f" % [fr_av, exp_av, eff_av])
 	main._back_to_lobby()
 
 	print("[huodai] %s（失败 %d 项）" % ["ALL PASS" if fails == 0 else "FAILED", fails])

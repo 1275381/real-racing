@@ -248,7 +248,13 @@ const RECOIL := {
 	"smg": [0.13, 0.06, 0.09],
 	"rifle": [0.17, 0.09, 0.10],
 	"shotgun": [0.9, 0.0, 0.32],
+	# fs12 半自动/泵动双模式（2026-12-06 新增）：单发推力比泵动 shotgun
+	# (0.9) 温和一档（半自动导气式后坐分散）、水平漂移同霰弹宽幅档收窄
+	"fs12": [0.6, 0.0, 0.22],
 	"sniper": [1.3, 0.0, 0.2],
+	# awm .338 Lapua Magnum（2026-12-06 新增）：全枪册最沉单发推力
+	# （.338 大口径弹+最重枪体——超 sniper (1.3) 一档），水平漂移最窄
+	"awm": [1.45, 0.0, 0.12],
 	"lmg": [0.20, 0.08, 0.14],
 	"uzi": [0.15, 0.07, 0.11],
 	"mp5": [0.12, 0.05, 0.07],
@@ -4099,8 +4105,22 @@ func _finish_gun(root: Node3D, gun_id: String, anchor: Vector3) -> Node3D:
 			or gun_id == "qjb201"
 			or gun_id == "mcxlt"
 			or gun_id == "m3"
-			or gun_id == "ar57") \
+			or gun_id == "ar57"
+			or gun_id == "shotgun"
+			or gun_id == "fs12"
+			or gun_id == "awm") \
 			and s_kind == "iron":
+		# awm 同例（2026-12-06 AWM 新增）：枪口小准星 + 导轨尾端小型照门
+		# 为考证建模件（_old5_awm，features 特征7——原厂枪口小准星/照门）
+		# fs12 同例（2026-12-06 FS-12 新增）：导轨前端绿色光纤片状准星 +
+		# 尾端觇孔照门护翼为考证建模件（_old5_fs12 ⑦，features 特征7），
+		# 叠 iron 兜底片会悬浮导轨与真实瞄具叠影；改装镜（reddot/holo/
+		# optic/thermal）走下方 else 通用挂载（镜座锚 = 导轨楔齿顶）
+		# shotgun 同例（2026-12-05 三角洲 M870 重做）：机匣前端蛙跳照门
+		# （直立觇孔环）+ 珠状枪口准星（顶部肋条前端）为考证建模件
+		# （_old5_shotgun ③，features.md 特征6），叠 iron 兜底片会悬浮
+		# 导轨与真实瞄具叠影；改装镜（reddot/holo/optic/thermal）走下方
+		# else 通用挂载（镜座锚 = 机匣顶导轨楔齿顶，见 _old5_scope_anchor）
 		# mp7 未装镜不叠 iron 兜底机瞄片：前后机瞄已由枪匠考证建模件承担
 		# （竖向护翼圆顶准星 + 亮环觇孔照门，见 _smg_mp7 ④）——首轮判图
 		# iron 后照门横条（0.05×0.022 暗块悬浮轨上、无自发光渲染成黑板）
@@ -5021,7 +5041,18 @@ const HOLD_DELTA := {
 	"pistol": Vector3(0, -0.0263, -0.0348),
 	"smg": Vector3(0, 0.0190, -0.1321),
 	"rifle": Vector3(0, 0.0090, -0.0690),
-	"shotgun": Vector3(0, -0.0244, -0.1224),
+	# shotgun 精算（2026-12-05 M870 重做）：Δ = MK4 基准 (0,-0.022,-0.0018)
+	# − _old5_shotgun 手枪握把顶锚 grip(pos=(0,0.006,0.085)) = (0, -0.028,
+	# -0.0018-0.085)
+	"shotgun": Vector3(0, -0.028, -0.0868),
+	# fs12 精算（2026-12-06 新增）：Δ = MK4 基准 (0,-0.022,-0.0018) −
+	# _old5_fs12 一体握把顶锚 grip_hold=(0,0.0305,0.088) = (0, -0.0525,
+	# -0.0898)
+	"fs12": Vector3(0, -0.0525, -0.0898),
+	# awm 精算（2026-12-06 9 轮托段加长同步）：Δ = MK4 基准 (0,-0.022,
+	# -0.0018) − _old5_awm thumbhole 握把锚 grip_hold=(0,-0.006,0.197)
+	# = (0, -0.016, -0.1988)
+	"awm": Vector3(0, -0.016, -0.1988),
 	"sniper": Vector3(0, -0.0346, -0.0837),
 }
 
@@ -6720,7 +6751,7 @@ static func _lmg_mats() -> Dictionary:
 ## pistol=匣入握把（握把底钢垫板两层台阶）/ shotgun=管供弹无盒匣（类型正确）；
 ## pos=换弹手锚（静置匣握持点）、size=掉匣替身缩放基准（枪架局部 = 枪身 ×0.62）。
 
-const OLD5_IDS := ["pistol", "smg", "rifle", "shotgun", "sniper"]
+const OLD5_IDS := ["pistol", "smg", "rifle", "shotgun", "sniper", "fs12", "awm"]
 
 
 ## id 是否属于旧五枪（_build_gun_visual 分发用）
@@ -6730,18 +6761,14 @@ static func _old5_has(id: String) -> bool:
 
 ## 实拍枪模（Poly Haven CC0）：keep = 要保留的网格（文件里还有另一款握把的
 ## 整枪、散放弹匣、子弹，一律剔除）；模型原生枪口朝 +X、枪托朝 -X
+## （2026-12-06：sniper 的 bolt_action 扫描件条目已摘除——程序化三角洲
+##  M700 整枪接管，assets 里的 bolt_action_rifle_7_62 不再被代码引用）
 const PH_GUNS := {
 	"pistol": {"path": "res://assets/pbr/models/service_pistol/service_pistol_2k.gltf",
 		"keep": ["service_pistol_pistol_a", "service_pistol_slide_a",
 				"service_pistol_hammer_a", "service_pistol_trigger_a"],
 		# 握把顶（虎口位）：扳机后方、套筒底下（模型原生坐标，离线量网格得出）
 		"grip": Vector3(-0.012, 0.036, 0.0)},
-	"sniper": {"path": "res://assets/pbr/models/bolt_action_rifle_7_62/bolt_action_rifle_7_62_2k.gltf",
-		"keep": ["bolt_action_rifle_7_62", "bolt_action_rifle_7_62_scope",
-				"bolt_action_rifle_7_62_wrap", "bolt_action_rifle_7_62_bolt_a",
-				"bolt_action_rifle_7_62_trigger"],
-		# 栓动步枪无手枪握把：持握点 = 扳机后方枪托腕部顶面
-		"grip": Vector3(-0.33, 0.012, 0.0)},
 }
 
 
@@ -6794,9 +6821,10 @@ const BL_GUNS := {
 	"rifle": {"grip": Vector3(0.0, -0.031, 0.0672),
 		"mag": ["mag_m7", Vector3(0.0, -0.062, -0.15)],
 		"anchor": Vector3(0.0627, -0.077, -0.599)},
-	# 雷明顿 870：管式供弹无弹匣；无导轨，镜座锚 = 机匣顶
-	"shotgun": {"grip": Vector3(0.0, 0.0024, 0.1206),
-		"anchor": Vector3(0.028, -0.04, -0.574)},
+	# （雷明顿 870 GLB 条目已摘除 2026-12-05：shotgun 改走 _old5_shotgun
+	#  程序化三角洲 M870 整枪——管式供弹无弹匣、CENTAC 机匣+顶轨+M-LOK
+	#  泵托+伸缩托按 img_01 主参考重建；assets 里的 shotgun.glb 不再被
+	#  任何代码路径引用）
 	# 下列四把全长顶导轨：镜座锚取上机匣前段（真枪装红点/倍镜的常规位），
 	# 不取导轨正中（那会把镜挂到护木前端）
 	"m4a1": {"grip": Vector3(0.0, -0.0307, 0.07),
@@ -7027,6 +7055,10 @@ static func _old5_build(id: String) -> Node3D:
 			return _old5_rifle()
 		"shotgun":
 			return _old5_shotgun()
+		"fs12":
+			return _old5_fs12()
+		"awm":
+			return _old5_awm()
 		"sniper":
 			return _old5_sniper()
 	return Node3D.new()
@@ -7043,9 +7075,22 @@ static func _old5_scope_anchor(id: String) -> Vector3:
 		"rifle":
 			return Vector3(0.085, -0.1, -0.42)
 		"shotgun":
-			return Vector3(0.095, -0.16, -0.38)
+			# 三角洲 M870：机匣顶导轨楔齿顶 0.1005（_old5_shotgun ② 轨顶）——
+			# 改装镜骑轨后位 mid_z 0.075（贴近眼位；optic/sniper 前镜座
+			# mid_z-0.17=-0.095 与 thermal 前缘 mid_z-0.18=-0.105 全程落在
+			# 轨面 z -0.16..0.10 内、不悬空不压蛙跳照门 z -0.141..-0.109）
+			return Vector3(0.1005, 0.075, -0.40)
 		"sniper":
 			return Vector3(0.085, -0.1, -0.5)
+		"fs12":
+			# FS-12 顶部导轨楔齿顶 0.102（2 轮导轨截短后轨面 z -0.19..0.07）
+			# ——改装镜骑轨居中位 mid_z -0.03（镜座全程落在轨面内）
+			return Vector3(0.102, -0.03, -0.42)
+		"awm":
+			# AWM 机匣顶短导轨楔齿顶 0.0915（7 轮差距一票否决随动：轨基
+			# 下移嵌机匣后楔齿顶 0.089+0.0025）——自带 8× 密位镜占镜桥，
+			# 热成像/改装镜挂点沿狙击惯例（mid_z -0.185 镜桥中段）
+			return Vector3(0.0915, -0.185, -0.40)
 	return Vector3(0.085, -0.1, -0.5)
 
 
@@ -7072,7 +7117,8 @@ static func _old5_mag_of(id: String) -> Dictionary:
 			return {"pos": Vector3(0.0, -0.084, -0.093),
 					"size": Vector3(0.029, 0.087, 0.048), "show": false}
 		"shotgun":
-			# 管供弹无盒匣（类型正确性）：动画匣隐、无静置匣件；
+			# 管供弹无盒匣（类型正确性，M870 泵动：6 发管式弹仓正下并行
+			# 枪管、无弹匣井）：动画匣隐、无静置匣件；
 			# 手锚=受弹口（机身底前 z -0.06），掉匣替身缩为携弹盒尺度
 			return {"pos": Vector3(0.0, -0.003, -0.037),
 					"size": Vector3(0.026, 0.025, 0.056), "show": false}
@@ -7081,6 +7127,17 @@ static func _old5_mag_of(id: String) -> Dictionary:
 			# 手锚=匣底握持点
 			return {"pos": Vector3(0.0, -0.025, -0.012),
 					"size": Vector3(0.032, 0.035, 0.059), "show": false}
+		"fs12":
+			# 管式弹仓 6 发（裸枪态，无外露弹匣——img_01 裸枪形态；
+			# 改装盒匣不在本形态语义内）：动画匣隐、无静置匣件；
+			# 手锚=装填口（下机匣底前 z -0.12 × 0.62）
+			return {"pos": Vector3(0.0, 0.0105, -0.0744),
+					"size": Vector3(0.03, 0.03, 0.06), "show": false}
+		"awm":
+			# 5 发盒式弹匣（外露可见——img_01/03 弹匣清晰；真实匣体由
+			# mag_awm 命名节点建模，动画匣隐）：手锚=匣体中部 × 0.62
+			return {"pos": Vector3(0.0, -0.02232, 0.01736),
+					"size": Vector3(0.022, 0.034, 0.042), "show": false}
 	return {}
 
 
@@ -7102,7 +7159,7 @@ static func _old5_mats() -> Dictionary:
 		m.emission = e
 		m.emission_energy_multiplier = 0.32
 		return m
-	return {
+	var mats := {
 		"dark": mk.call(Color(0.10, 0.11, 0.125), Color(0.125, 0.14, 0.155)),
 		# wood/walnut 二轮收敛（判图「SMG 橙木托串色/霰弹枪发光白面」：
 		# 0.45/0.38 橙棕直射翻白且色偏橙——压到深胡桃棕档）
@@ -7111,6 +7168,31 @@ static func _old5_mats() -> Dictionary:
 		"fde": mk.call(Color(0.30, 0.25, 0.175), Color(0.25, 0.21, 0.145)),
 		"walnut": mk.call(Color(0.10, 0.072, 0.048), Color(0.075, 0.055, 0.037), 0.85),
 	}
+	# 霰弹枪亮银阳极钢机匣（img_01/08 亮银金属色 + 铭牌周金属反光——3 轮
+	# 差距7：平涂塑料感返工，金属度 0.65/粗糙 0.3 抛亮；中性灰不偏色，
+	# 微自发光 0.32 保暗处可读）
+	var alu: StandardMaterial3D = mk.call(Color(0.48, 0.49, 0.51),
+			Color(0.36, 0.37, 0.39))
+	alu.metallic = 0.65
+	alu.roughness = 0.3
+	mats["alu"] = alu
+	# 霰弹枪黑聚合物泵护木（5 轮差距特征4「纹理语言不对版」返工：护木体
+	# 提亮一档，M-LOK 暗色长条孔内嵌其上读「孔列」而非「横向凹槽棱」）
+	var poly: StandardMaterial3D = mk.call(Color(0.19, 0.195, 0.205),
+			Color(0.15, 0.155, 0.165))
+	mats["poly"] = poly
+	# M700 棕红胡桃木托（6 轮差距配色/木色统一返工：全木件单一 cherry——
+	# 前托/托体同色不再两截断裂；提亮至 img_01 中间棕红 0.26/0.16/0.095，
+	# 去自造木纹条恢复光面木质，rough 0.75 木光泽）
+	var cherry: StandardMaterial3D = mk.call(Color(0.26, 0.16, 0.095),
+			Color(0.20, 0.125, 0.075), 0.75)
+	mats["cherry"] = cherry
+	# AWM 淡卡其沙色 AI 底盘（9 轮差距配色返工：R-G 降到 ≈5 对齐参考
+	# (162,159,122) 低饱和卡其 + rough 0.9 压机匣/托体交界镜面高光过曝）
+	var khaki: StandardMaterial3D = mk.call(Color(0.46, 0.44, 0.35),
+			Color(0.30, 0.285, 0.22), 0.9)
+	mats["khaki"] = khaki
+	return mats
 
 
 ## 侦察手枪（.45 半自动）——旧模特征全保留 + 高模细化：大滑套（尾部两侧
@@ -7339,134 +7421,816 @@ static func _old5_rifle() -> Node3D:
 	return root
 
 
-## 泵动霰弹（12 号）——旧模特征全保留 + 高模细化：木机身-木托-木泵托
-## （整枪木色语言不变）/钢枪管 + 暗色弹管双管感/前后双钢管夹/顶部肋条 +
-## 珠准星/泵动条纹×3/后托腕下斜握把。管供弹无盒匣（mag_of 动画匣隐、
-## 无静置匣件——盒匣挂管供弹武器是类型错误）
+## 泵动霰弹（12 号）——三角洲 M870 整枪重做（雷明顿 870 系，img_01 主参考
+## 国际服改枪台形态；2026-12-05 雷明顿 870 GLB 摘除、程序化路径接管；
+## 同日精修 2/3/4 轮按验收差距清单迭代）：
+## ① 亮银阳极钢机匣（img_01 两色对比：银钢机匣 vs 黑聚合物托组；金属度
+##    0.65 抛亮 + 铭牌周金属反光；4 轮：顶面倒圆帽、删斜切鼻白鳍块、扳机
+##    座板后段 -10° 收腰）+ 左壁凹陷刻字 CENTAC 铭牌（暗色凹板 + 亮刻字
+##    mark_label）+ 右抛壳窗暗板
+## ② 机匣顶部整段皮卡汀尼导轨（轨基 + 楔齿×8）
+## ③ 机匣前端蛙跳照门（直立觇孔环）+ 导轨后端蛙跳照门块 + 珠状枪口准星
+##    （顶部肋条骑枪管背，4 轮：珠放大 + 双护耳环圈）
+## ④ 细长 12 号枪管（18.5 吋段，前伸占全长 ~52%，尾段藏机匣投影）+ 正下
+##    并行管式弹仓（6 发，管口带台阶帽 + 内凹钢膛，双管夹×2 + 双 action
+##    杆——泵动上膛/管式供弹识别特征，无任何盒式弹匣/弹匣井）
+## ⑤ 枪口斜切短消焰器（前开口筒 + 内衬亮钢膛 + 斜切端面盘）
+## ⑥ 黑聚合物 M-LOK 泵动护木（4 轮：平侧壁方筒 1.32× 弹仓管——img_01
+##    Magpul 式；侧 2×3 + 底 3 硬边 M-LOK 槽板 + 前后硬边端带）
+## ⑦ 闭环扳机护圈（底梁 + 下弓 + 前后柱，870 一体式护圈语）+
+##    手枪握把（聚合物指棱）+ 伸缩托三段式（4 轮：托座+单缓冲管梁+
+##    贴腮板+底托垫——img_01 单梁骨架伸缩托）
+## 管供弹无盒匣（mag_of 动画匣隐、无静置匣件——盒匣挂管供弹武器是类型错误）；
+## 暗色枪身微自发光 0.32（_old5_mats 工厂）。
 static func _old5_shotgun() -> Node3D:
 	var root := Node3D.new()
 	var mats := _old5_mats()
-	var wood: StandardMaterial3D = mats["wood"]
 	var steel: StandardMaterial3D = mats["steel"]
 	var dark: StandardMaterial3D = mats["dark"]
-	# 木机身（机匣段：旧模整枪木色，机身-枪托连体语言保留）
-	GUN_LIB.chamfer_box(root, wood, Vector3(0.058, 0.07, 0.22),
-			Vector3(0, 0.04, -0.04), Vector3.ZERO, 0.003, 10)
-	# 枪管（36 段 + 枪口箍纹环）+ 弹管（开筒，管尾藏机身内）
-	# 枪管 dark（2026-10 二轮判图「霰弹枪发光白面」：steel 长管顶面直射
-	# +镜面读作白亮长条——发黑钢管语义）
-	GUN_LIB.barrel(root, dark, 0.50, 0.056, Vector3(0, 0.06, -0.35),
-			Vector3(90, 0, 0), 1, 36)
-	GUN_LIB.tube(root, dark, 0.44, 0.044, Vector3(0, -0.005, -0.34),
+	var alu: StandardMaterial3D = mats["alu"]
+	var poly: StandardMaterial3D = mats["poly"]
+	# ① 亮银阳极机匣（z -0.16..0.12：低扁修长钢机匣——5 轮差距3：主箱高
+	# 0.037+顶圆帽 0.011，总高 0.048 比 4 轮 0.057 压 15.8%（y 0.0345..0.0825，
+	# 铭牌/导轨齿尺寸不动）；4 轮差距1：删斜切鼻白鳍块（管/枪管尾段藏进
+	# 机匣投影，下轮廓低矮连续）；下接扳机座板两段——前段托护圈柱、后段
+	# -10° 收腰并窄于前段（0.040 vs 0.048），向握把座一体收腰）
+	GUN_LIB.chamfer_box(root, alu, Vector3(0.056, 0.037, 0.28),
+			Vector3(0, 0.053, -0.02), Vector3.ZERO, 0.003, 10)
+	GUN_LIB.chamfer_box(root, alu, Vector3(0.056, 0.011, 0.28),
+			Vector3(0, 0.077, -0.02), Vector3.ZERO, 0.005, 10)
+	# 扳机座板·前段（托护圈前后柱，y 0.002..0.035 嵌机匣底）
+	GUN_LIB.chamfer_box(root, alu, Vector3(0.048, 0.033, 0.10),
+			Vector3(0, 0.0185, 0.03), Vector3.ZERO, 0.002, 6)
+	# 扳机座板·后段收腰（-10° 后倾下收、宽 0.040<0.048，尾接托座嵌握把锚）
+	GUN_LIB.chamfer_box(root, alu, Vector3(0.040, 0.031, 0.05),
+			Vector3(0, 0.020, 0.105), Vector3(-10, 0, 0), 0.002, 6)
+	# 左壁 CENTAC 凹陷刻字铭牌（暗色凹板嵌机匣壁 + 亮刻字，rot_y -90 左壁外）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.004, 0.024, 0.075),
+			Vector3(-0.0285, 0.052, -0.05), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.mark_label(root, "CENTAC", Vector3(-0.0315, 0.054, -0.05),
+			Vector3(0, -90, 0), 0.00022, Color(0.85, 0.86, 0.88))
+	GUN_LIB.mark_label(root, "M870 12GA", Vector3(-0.0315, 0.044, -0.05),
+			Vector3(0, -90, 0), 0.00016, Color(0.70, 0.71, 0.73))
+	# 右抛壳窗（暗板开窗读法，870 右侧抛壳；无拉机柄——上膛/抛壳全靠泵动）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.004, 0.02, 0.06),
+			Vector3(0.0285, 0.05, -0.05), Vector3.ZERO, 0.0008, 3)
+	# ② 机匣顶皮卡汀尼导轨：轨基（骑机匣顶 0.0825）+ 楔齿×8（钢）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.03, 0.012, 0.26),
+			Vector3(0, 0.0885, -0.03), Vector3.ZERO, 0.0015, 6)
+	for i in 8:
+		GUN_LIB.chamfer_box(root, steel, Vector3(0.032, 0.006, 0.014),
+				Vector3(0, 0.0975, 0.07 - 0.0264 * float(i)), Vector3.ZERO,
+				0.001, 5)
+	# ③ 机匣前端蛙跳照门（直立觇孔环：底座+立柱+环，孔轴沿枪管）+ 枪口珠准星
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.024, 0.012, 0.032),
+			Vector3(0, 0.1065, -0.125), Vector3.ZERO, 0.001, 4)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.016, 0.024, 0.008),
+			Vector3(0, 0.1245, -0.125), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.torus_ring(root, dark, 0.0055, 0.0095, Vector3(0, 0.130, -0.125),
+			Vector3(90, 0, 0))
+	# 导轨后端小型蛙跳照门块（img_06——基座+立柱+钢缺口条，z 0.062 骑楔齿段）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.024, 0.010, 0.028),
+			Vector3(0, 0.1055, 0.062), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.016, 0.014, 0.008),
+			Vector3(0, 0.1175, 0.062), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.010, 0.004, 0.004),
+			Vector3(0, 0.1195, 0.0675), Vector3.ZERO, 0.0006, 2)
+	# 枪口珠状准星（5 轮差距4 返工：方柱块→小球头珠准星——细柱+亮钢球头，
+	# img_05/06 珠状语）+ 双护耳环圈（基嵌裸管顶 2mm、耳高过珠心）
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.004, 0.010, 0.004),
+			Vector3(0, 0.083, -0.615), Vector3.ZERO, 0.0006, 2)
+	var bead := SphereMesh.new()
+	bead.radius = 0.005
+	bead.height = 0.01
+	bead.radial_segments = 12
+	bead.rings = 6
+	bead.material = steel
+	var bead_mi := MeshInstance3D.new()
+	bead_mi.mesh = bead
+	bead_mi.position = Vector3(0, 0.090, -0.615)
+	root.add_child(bead_mi)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.004, 0.022, 0.016),
+			Vector3(-0.010, 0.087, -0.615), Vector3.ZERO, 0.0008, 2)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.004, 0.022, 0.016),
+			Vector3(0.010, 0.087, -0.615), Vector3.ZERO, 0.0008, 2)
+	# ④ 细长 12 号枪管（z -0.10..-0.655，18.5 吋战术管段前伸——管段占全长
+	# ~52%（img_01 比例）；尾段 50mm 藏进机匣投影（4 轮差距1：斜切鼻删除后
+	# 下轮廓连续）；发黑钢 dark——2026-10 二轮判图「霰弹枪发光白面」口径
+	# 保留）+ 顶部肋条（骑枪管背）
+	GUN_LIB.barrel(root, dark, 0.555, 0.036, Vector3(0, 0.06, -0.3775),
+			Vector3(90, 0, 0), 0, 36)
+	# 顶部肋条（5 轮差距★1-导轨返工：截短至泵护木上方即止 z -0.45..-0.22，
+	# 枪管前段恢复圆管裸露——珠准星改骑裸管）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.016, 0.005, 0.23),
+			Vector3(0, 0.0805, -0.335), Vector3.ZERO, 0.0008, 3)
+	# 管式弹仓（正下并行，z -0.10..-0.63 与枪管等长前伸、尾段同藏机匣投影
+	# ——双管并列识别特征；OD 0.028 明显细于枪管 0.036，img_01/05 粗细对比）
+	GUN_LIB.tube(root, dark, 0.53, 0.028, Vector3(0, 0.016, -0.365),
 			Vector3(90, 0, 0), 0.003, 0, null, 3, 32)
-	# 双管夹（前后各一：连接枪管-弹管，环顶贴枪管底）
-	GUN_LIB.torus_ring(root, steel, 0.0235, 0.037, Vector3(0, -0.005, -0.24),
+	# 弹仓管口帽（台阶端面 + 内凹钢膛：帽筒外径 0.032 > 管身 0.028 台阶，
+	# 帽内钢衬探出读凹口）
+	GUN_LIB.tube(root, dark, 0.014, 0.032, Vector3(0, 0.016, -0.633),
+			Vector3(90, 0, 0), 0.004, 0, steel, 3, 24)
+	# 双管夹×2（薄箍硬边：环管 2.25mm、外凸 2.5mm——img_01/05 薄钢箍语，
+	# 立柱顶枪管底）
+	GUN_LIB.torus_ring(root, steel, 0.014, 0.019, Vector3(0, 0.016, -0.21),
 			Vector3(90, 0, 0))
-	GUN_LIB.torus_ring(root, steel, 0.0235, 0.038, Vector3(0, -0.005, -0.515),
+	GUN_LIB.torus_ring(root, steel, 0.014, 0.019, Vector3(0, 0.016, -0.60),
 			Vector3(90, 0, 0))
-	# 泵动前托（木）+ 泵动条纹×3（嵌暗色环纹）
-	GUN_LIB.chamfer_box(root, wood, Vector3(0.06, 0.055, 0.15),
-			Vector3(0, -0.005, -0.35), Vector3.ZERO, 0.0025, 8)
-	for i in 3:
-		GUN_LIB.chamfer_box(root, dark, Vector3(0.062, 0.057, 0.014),
-				Vector3(0, -0.005, -0.405 + 0.055 * float(i)), Vector3.ZERO,
-				0.0008, 2)
-	# 顶部肋条（骑枪管背）+ 珠准星 + 后照门
-	GUN_LIB.chamfer_box(root, steel, Vector3(0.02, 0.006, 0.4),
-			Vector3(0, 0.092, -0.35), Vector3.ZERO, 0.0008, 3)
-	GUN_LIB.chamfer_box(root, steel, Vector3(0.008, 0.014, 0.008),
-			Vector3(0, 0.099, -0.535), Vector3.ZERO, 0.0008, 2)
-	GUN_LIB.chamfer_box(root, dark, Vector3(0.02, 0.012, 0.014),
-			Vector3(0, 0.082, 0.02), Vector3.ZERO, 0.0008, 3)
-	# 抛壳口（右侧亮钢）
-	GUN_LIB.chamfer_box(root, steel, Vector3(0.004, 0.02, 0.06),
-			Vector3(0.03, 0.045, -0.02), Vector3.ZERO, 0.0008, 3)
-	# 后托腕（指棱握把、后倾 15°）——grip() 顶锚=旋转支点，旧
-	# _add_grip 中心锚=旋转支点，迁移用矢量式（含 z！）：
-	# pos = 旧盒心 + Rx(−15°)·(0, 0.075, 0) = (0, -0.07+0.0724, 0.14-0.0194)
-	# = (0, 0.0024, 0.1206)——8 角点与旧模偏差 ≤0.05mm（矩阵精算）
-	GUN_LIB.grip(root, wood, 0.15, Vector3(0, 0.0024, 0.1206), 15.0,
-			0.055, 0.10)
-	# 枪托（木，下斜 5°）+ 橡胶托底板
-	GUN_LIB.chamfer_box(root, wood, Vector3(0.048, 0.08, 0.30),
-			Vector3(0, -0.015, 0.21), Vector3(-5, 0, 0), 0.0028, 10)
-	GUN_LIB.chamfer_box(root, dark, Vector3(0.052, 0.095, 0.016),
-			Vector3(0, -0.05, 0.355), Vector3.ZERO, 0.0012, 6)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.012, 0.018, 0.012),
+			Vector3(0, 0.038, -0.21), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.012, 0.018, 0.012),
+			Vector3(0, 0.038, -0.60), Vector3.ZERO, 0.0008, 3)
+	# 双 action 杆（870 标准底把：泵托后两根细钢杆并行弹仓两侧、尾段沿管
+	# 藏进机匣鼻下——5 轮机匣压薄后底沿 0.0325，杆延至 -0.10 保持连续）
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.006, 0.008, 0.19),
+			Vector3(-0.016, 0.016, -0.195), Vector3.ZERO, 0.0006, 3)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.006, 0.008, 0.19),
+			Vector3(0.016, 0.016, -0.195), Vector3.ZERO, 0.0006, 3)
+	# ⑤ 枪口斜切短消焰器（前开口筒 + 内衬亮钢膛 + 斜切端面盘——img_01
+	# 枪口斜切短消焰器的侧视斜线轮廓）
+	GUN_LIB.tube(root, dark, 0.053, 0.044, Vector3(0, 0.06, -0.6815),
+			Vector3(90, 0, 0), 0.003, 0, steel, 3, 32)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.044, 0.044, 0.005),
+			Vector3(0, 0.06, -0.7075), Vector3(14, 0, 0), 0.0008, 3)
+	# ⑥ 黑聚合物 M-LOK 泵动护木（5 轮差距特征4 返工：护木体换亮一档黑聚
+	# 合物 poly，M-LOK 槽板改暗色长条孔内嵌——孔列对比语言；宽 0.037 =
+	# 弹仓管 1.32 倍平侧壁方筒，z -0.445..-0.285；两侧各 3 + 底 3 长条孔；
+	# 前后硬边端带包方筒）
+	GUN_LIB.chamfer_box(root, poly, Vector3(0.037, 0.034, 0.16),
+			Vector3(0, 0.014, -0.365), Vector3.ZERO, 0.0025, 8)
+	for mz_i in 3:
+		var mz := -0.415 + 0.05 * float(mz_i)
+		GUN_LIB.chamfer_box(root, dark, Vector3(0.005, 0.014, 0.044),
+				Vector3(-0.0168, 0.014, mz), Vector3.ZERO, 0.0008, 3)
+		GUN_LIB.chamfer_box(root, dark, Vector3(0.005, 0.014, 0.044),
+				Vector3(0.0168, 0.014, mz), Vector3.ZERO, 0.0008, 3)
+		GUN_LIB.chamfer_box(root, dark, Vector3(0.014, 0.004, 0.044),
+				Vector3(0, -0.0025, mz), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.040, 0.037, 0.010),
+			Vector3(0, 0.014, -0.441), Vector3.ZERO, 0.0012, 4)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.040, 0.037, 0.010),
+			Vector3(0, 0.014, -0.289), Vector3.ZERO, 0.0012, 4)
+	# 闭环扳机护圈（底梁 + 下弓段 + 前后柱——870 一体式闭环护圈语）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.012, 0.006, 0.07),
+			Vector3(0, -0.012, 0.032), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.012, 0.006, 0.048),
+			Vector3(0, -0.0175, 0.030), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.012, 0.026, 0.008),
+			Vector3(0, 0.001, 0.064), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.012, 0.026, 0.008),
+			Vector3(0, 0.001, 0.0), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.008, 0.024, 0.007),
+			Vector3(0, -0.002, 0.03), Vector3.ZERO, 0.0008, 3)
+	# ⑦ 手枪握把（聚合物指棱、后倾 18°）——grip() 顶锚=旋转支点；
+	# 顶锚 (0, 0.006, 0.085) = 扳机座板底后段（座板 y 0.001..0.031 承锚），
+	# HOLD_DELTA 表同步精算 Δ = MK4 基准 − 本锚 = (0, -0.028, -0.0868)
+	GUN_LIB.grip(root, dark, 0.105, Vector3(0, 0.006, 0.085), 18.0,
+			0.036, 0.05, steel)
+	# 伸缩托（5 轮差距★1-枪托返工：img_01 战术托轮廓——贴腮板 7° 前高后
+	# 低斜楔骑梁尾、托底板 -12° 向后下斜切、尾端 -18° 下弯 toe 钩；托座+
+	# 单缓冲管梁不变）
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.044, 0.056, 0.035),
+			Vector3(0, 0.04, 0.115), Vector3.ZERO, 0.002, 6)
+	GUN_LIB.tube(root, dark, 0.145, 0.026, Vector3(0, 0.038, 0.1975),
+			Vector3(90, 0, 0), 0.004, 0, null, 3, 32)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.034, 0.020, 0.115),
+			Vector3(0, 0.0555, 0.2925), Vector3(7, 0, 0), 0.002, 6)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.046, 0.085, 0.014),
+			Vector3(0, 0.017, 0.3515), Vector3(-12, 0, 0), 0.0018, 6)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.040, 0.024, 0.010),
+			Vector3(0, -0.026, 0.3505), Vector3(-18, 0, 0), 0.001, 4)
 	return root
 
 
-## 栓动狙击（M24 体系）——旧模特征全保留 + 高模细化：钢机匣（长钢身侧影
-## 保留，尾段盖托腕顶）/木前托坐管/自带 6× 密位镜（镜体=枪身件：主筒+
-## 物镜罩+目镜筒+前后环+双镜环镜座）/内置供弹匣（mag_internal：匣体+钢
-## 底板微凸）/枪机球柄/木托+抬腮板/橡胶托底板
+## FS-12 霰弹枪（三角洲在册 FS-12，国服 2026-01-29「蝶变时刻」赛季——
+## 2026-12-06 全新并册；img_01 主参考，查证无需回退 SPAS-12）：
+## ① AR 化方形机匣（y 0.017..0.087）+ 下机匣一体宽护圈（前缘斜切）+
+##    一体手枪握把（grip_hold 命名锚 (0,0.0305,0.088)）
+## ② 顶部全长皮卡汀尼导轨（轨基+楔齿×10，尾端照门护翼+觇孔、前端绿色
+##    光纤片状准星——features 特征3/7）
+## ③ 细长 12 号枪管（Ø0.034×0.45）+ 裸冠口环 + 枪口折叠前握把
+## ④ 枪管下平行管状弹仓（6 发，管口帽环+双管夹座——面板弹量 6）
+## ⑤ 宽幅多边形斜切棱面泵动护木（侧斜面×2+底斜面+前后端带——特征4）
+## ⑥ 机匣左侧余弹托板+弹环×3 + 右侧 XG-55 刻字（mark_label）+
+##    后端大拉机柄（特征3）
+## ⑦ 可折叠 AR 骨架托：铰链座+铰链销+上梁+下斜撑（三角镂空）+托尾面+
+##    腮部斜面+托底垫（特征2）
+## 泵动护木/管仓裸枪态（mag_of 动画匣隐、无静置匣件——盒匣是改装形态
+## 语义）；全枪哑光黑（features 特征9）。
+static func _old5_fs12() -> Node3D:
+	var root := Node3D.new()
+	var mats := _old5_mats()
+	var dark: StandardMaterial3D = mats["dark"]
+	var steel: StandardMaterial3D = mats["steel"]
+	# ② AR 化方形机匣（5 轮差距★3：缩短约 1/4（0.26→0.20）并加高
+	# （0.045→0.060）恢复紧凑方匣比例——y 0.027..0.087）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.056, 0.060, 0.20),
+			Vector3(0, 0.057, -0.03), Vector3.ZERO, 0.003, 12)
+	# ② 顶部全长皮卡汀尼导轨（5 轮差距★3：从准星后方前延覆盖枪管上沿
+	# 至近枪口——轨基骑机匣顶+枪管托架×2，z -0.62..0.07；楔齿×20）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.030, 0.010, 0.69),
+			Vector3(0, 0.092, -0.275), Vector3.ZERO, 0.0015, 8)
+	for i in 20:
+		GUN_LIB.chamfer_box(root, steel, Vector3(0.032, 0.005, 0.012),
+				Vector3(0, 0.0995, -0.605 + 0.033 * float(i)), Vector3.ZERO,
+				0.001, 6)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.024, 0.015, 0.06),
+			Vector3(0, 0.0795, -0.55), Vector3.ZERO, 0.001, 4)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.024, 0.015, 0.06),
+			Vector3(0, 0.0795, -0.28), Vector3.ZERO, 0.001, 4)
+	# 尾端照门护翼 + 觇孔片（导轨尾端 z 0.058——features 特征3/7）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.006, 0.026, 0.010),
+			Vector3(-0.014, 0.108, 0.058), Vector3.ZERO, 0.0006, 2)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.006, 0.026, 0.010),
+			Vector3(0.014, 0.108, 0.058), Vector3.ZERO, 0.0006, 2)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.010, 0.010, 0.006),
+			Vector3(0, 0.104, 0.058), Vector3.ZERO, 0.0006, 2)
+	# 进弹口盖（6 轮差距★3：前斜楔块删除、改小尺寸进弹口盖嵌机匣底——
+	# img_03 机匣前下小盖板）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.032, 0.008, 0.05),
+			Vector3(0, 0.0395, -0.105), Vector3.ZERO, 0.0008, 3)
+	# 枪口小准星柱 + 绿色光纤片（2 轮差距枪口准星：移到枪口最前端短柱上
+	# ——img_01/03 枪口直读；光纤片自发光绿）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.006, 0.018, 0.006),
+			Vector3(0, 0.081, -0.635), Vector3.ZERO, 0.0006, 2)
+	var fiber := StandardMaterial3D.new()
+	fiber.albedo_color = Color(0.1, 0.9, 0.25)
+	fiber.emission_enabled = true
+	fiber.emission = Color(0.1, 0.9, 0.25)
+	fiber.emission_energy_multiplier = 1.2
+	fiber.no_depth_test = true
+	fiber.render_priority = 10
+	var fiber_mi := MeshInstance3D.new()
+	var fiber_mesh := BoxMesh.new()
+	fiber_mesh.size = Vector3(0.004, 0.005, 0.006)
+	fiber_mesh.material = fiber
+	fiber_mi.mesh = fiber_mesh
+	fiber_mi.position = Vector3(0, 0.0915, -0.635)
+	root.add_child(fiber_mi)
+	# ③ 细长 12 号枪管 + 喉缩环/膛孔（5 轮一票否决修复：喉缩环从悬空
+	# z -0.715 移回套住枪管口 -0.635..-0.655（枪管面 -0.64），座环贴
+	# tube 基部——img_03 裸枪平口+喉缩）
+	GUN_LIB.barrel(root, dark, 0.45, 0.034, Vector3(0, 0.055, -0.415),
+			Vector3(90, 0, 0), 0, 36)
+	GUN_LIB.tube(root, dark, 0.02, 0.026, Vector3(0, 0.055, -0.645),
+			Vector3(90, 0, 0), 0.004, 0, steel, 3, 16)
+	GUN_LIB.torus_ring(root, steel, 0.0135, 0.0175, Vector3(0, 0.055, -0.649),
+			Vector3(90, 0, 0), 48, 24)
+	# ④ 枪管下平行管状弹仓（6 发；3 轮差距机匣前管轴：管尾插入机匣
+	# z -0.175、素方前帽替代圆环端帽——img_03 素净管轴；原菱形夹板删除）
+	GUN_LIB.tube(root, dark, 0.37, 0.030, Vector3(0, 0.012, -0.36),
+			Vector3(90, 0, 0), 0.003, 0, null, 3, 24)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.033, 0.012, 0.020),
+			Vector3(0, 0.012, -0.553), Vector3.ZERO, 0.001, 4)
+	# 供弹口（机匣底 dark 开口面板——5 轮差距供弹口/弹匣井特写核对位）
+	# （原浮动供弹口面板已由上方进弹口盖取代——消悬浮）
+	GUN_LIB.torus_ring(root, steel, 0.0165, 0.022, Vector3(0, 0.012, -0.40),
+			Vector3(90, 0, 0), 48, 24)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.012, 0.016, 0.012),
+			Vector3(0, 0.034, -0.40), Vector3.ZERO, 0.0008, 3)
+	# ⑤ 宽幅多边形斜切棱面泵动护木（6 轮差距★1 位置/包覆返工：加长加宽
+	# 移到枪管中段（z -0.385..-0.215）包住枪管+管状弹仓——泵体上沿
+	# 0.059 吞枪管下缘半管、下沿 -0.019 包管仓；枪口前留 0.215 裸管；
+	# 侧斜面×2 + 底斜面 + 前后端带 + 腰线钢棱×4/侧）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.066, 0.078, 0.17),
+			Vector3(0, 0.020, -0.30), Vector3.ZERO, 0.0025, 10)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.010, 0.044, 0.15),
+			Vector3(-0.029, 0.020, -0.30), Vector3(0, 0, 12), 0.001, 5)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.010, 0.044, 0.15),
+			Vector3(0.029, 0.020, -0.30), Vector3(0, 0, -12), 0.001, 5)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.034, 0.006, 0.15),
+			Vector3(0, -0.0165, -0.30), Vector3.ZERO, 0.001, 5)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.072, 0.066, 0.014),
+			Vector3(0, 0.020, -0.377), Vector3.ZERO, 0.0012, 6)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.072, 0.066, 0.014),
+			Vector3(0, 0.020, -0.223), Vector3.ZERO, 0.0012, 6)
+	# 腰线斜切钢棱×4/侧（亮钢细棱防滑）
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.003, 0.028, 0.010),
+			Vector3(-0.0335, 0.020, -0.355), Vector3(0, 0, 14), 0.0005, 2)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.003, 0.028, 0.010),
+			Vector3(0.0335, 0.020, -0.355), Vector3(0, 0, -14), 0.0005, 2)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.003, 0.028, 0.010),
+			Vector3(-0.0335, 0.020, -0.325), Vector3(0, 0, 14), 0.0005, 2)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.003, 0.028, 0.010),
+			Vector3(0.0335, 0.020, -0.325), Vector3(0, 0, -14), 0.0005, 2)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.003, 0.028, 0.010),
+			Vector3(-0.0335, 0.020, -0.295), Vector3(0, 0, 14), 0.0005, 2)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.003, 0.028, 0.010),
+			Vector3(0.0335, 0.020, -0.295), Vector3(0, 0, -14), 0.0005, 2)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.003, 0.028, 0.010),
+			Vector3(-0.0335, 0.020, -0.265), Vector3(0, 0, 14), 0.0005, 2)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.003, 0.028, 0.010),
+			Vector3(0.0335, 0.020, -0.265), Vector3(0, 0, -14), 0.0005, 2)
+	# ③ 枪口折叠前握把（2 轮差距枪口下板件：连接座竖桥同时抱枪管底与
+	# 管仓底——y -0.006..0.046 双嵌，消除与管仓帽脱接观感；握把收拢态
+	# 向前下——img_01 枪口握把）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.030, 0.052, 0.04),
+			Vector3(0, 0.020, -0.585), Vector3.ZERO, 0.001, 4)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.024, 0.030, 0.095),
+			Vector3(0, -0.014, -0.615), Vector3(18, 0, 0), 0.002, 6)
+	# ① 下机匣一体座 + 宽扳机护圈（前缘斜切——features 特征8；2 轮差距
+	# 扳机护圈/握把：护圈桥并握把前壁一体同哑光黑）+ 竞赛扳机
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.052, 0.044, 0.12),
+			Vector3(0, 0.0205, 0.045), Vector3.ZERO, 0.002, 6)
+	# ⑥ 宽板护圈（5 轮差距扳机护圈返工：底板+斜切前壁+后壁与握把前壁
+	# 连成一体，中段留扳机窗；前缘斜切 32°）+ 竞赛扳机（亮钢）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.014, 0.008, 0.09),
+			Vector3(0, -0.027, 0.080), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.014, 0.062, 0.010),
+			Vector3(0, 0.001, 0.1215), Vector3(0, 0, 32), 0.0008, 3)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.014, 0.058, 0.010),
+			Vector3(0, 0.002, 0.0385), Vector3(0, 0, -10), 0.0008, 3)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.008, 0.026, 0.007),
+			Vector3(0, 0.004, 0.082), Vector3.ZERO, 0.0008, 3)
+	# ① 一体手枪握把（grip_hold 命名锚 (0,0.0305,0.088) -20° 倾角——
+	# HOLD_DELTA 表同步精算 Δ = MK4 基准 − 本锚 = (0, -0.0525, -0.0898)）
+	var grip := Node3D.new()
+	grip.name = "grip_hold"
+	grip.position = Vector3(0, 0.0305, 0.088)
+	grip.rotation_degrees = Vector3(-20, 0, 0)
+	root.add_child(grip)
+	GUN_LIB.chamfer_box(grip, dark, Vector3(0.042, 0.070, 0.058),
+			Vector3(0, -0.035, 0), Vector3.ZERO, 0.002, 8)
+	GUN_LIB.chamfer_box(grip, dark, Vector3(0.044, 0.018, 0.062),
+			Vector3(0, -0.0795, 0.014), Vector3(55, 0, 0), 0.002, 8)
+	# ⑥ 机匣左侧余弹托板（3 轮差距★3：竖槽外扩为带弹壳凸台的托板——
+	# 板厚 0.008 外扩 7mm + 弹壳凸台×4 立体突出）+ 右侧 XG-55 刻字
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.008, 0.044, 0.17),
+			Vector3(-0.031, 0.052, -0.0525), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.010, 0.020, 0.014),
+			Vector3(-0.038, 0.052, -0.105), Vector3.ZERO, 0.0006, 3)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.010, 0.020, 0.014),
+			Vector3(-0.038, 0.052, -0.070), Vector3.ZERO, 0.0006, 3)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.010, 0.020, 0.014),
+			Vector3(-0.038, 0.052, -0.035), Vector3.ZERO, 0.0006, 3)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.010, 0.020, 0.014),
+			Vector3(-0.038, 0.052, 0.000), Vector3.ZERO, 0.0006, 3)
+	GUN_LIB.mark_label(root, "XG-55", Vector3(0.0295, 0.052, -0.17),
+			Vector3(0, 90, 0), 0.00028, Color(0.85, 0.86, 0.88))
+	# 大拉机柄（6 轮差距★3：加大直径拉机柄头突出机匣轮廓——柄杆+球头）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.012, 0.012, 0.030),
+			Vector3(0.032, 0.060, 0.040), Vector3.ZERO, 0.0008, 3)
+	var charge_head := SphereMesh.new()
+	charge_head.radius = 0.011
+	charge_head.height = 0.022
+	charge_head.radial_segments = 12
+	charge_head.rings = 6
+	charge_head.material = steel
+	var charge_mi := MeshInstance3D.new()
+	charge_mi.mesh = charge_head
+	charge_mi.position = Vector3(0.046, 0.060, 0.028)
+	root.add_child(charge_mi)
+	# ⑦ 可折叠 AR 骨架托（6 轮差距★2：托尾面拆上下两片——中段留穿三角
+	# 镂空窗（上梁-下斜撑之间透空）；托-机匣接缝外露铰链支耳×2 + 铰链
+	# 轴销（img_03 折叠 pivot 语）；腮部斜面楔块保留）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.036, 0.040, 0.024),
+			Vector3(0, 0.050, 0.083), Vector3.ZERO, 0.002, 6)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.008, 0.034, 0.014),
+			Vector3(-0.030, 0.058, 0.075), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.008, 0.034, 0.014),
+			Vector3(0.030, 0.058, 0.075), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.barrel(root, steel, 0.055, 0.010, Vector3(0, 0.058, 0.075),
+			Vector3(90, 0, 0), 0, 12)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.034, 0.030, 0.20),
+			Vector3(0, 0.0585, 0.185), Vector3.ZERO, 0.002, 6)
+	# 上梁下斜 comb 楔块（5 轮差距★2：铰链块向梁前缘下斜——腮线签名）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.030, 0.014, 0.10),
+			Vector3(0, 0.0775, 0.150), Vector3(-16, 0, 0), 0.002, 6)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.026, 0.016, 0.18),
+			Vector3(0, 0.008, 0.225), Vector3(-14, 0, 0), 0.002, 6)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.034, 0.034, 0.016),
+			Vector3(0, 0.0585, 0.288), Vector3.ZERO, 0.002, 6)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.034, 0.022, 0.016),
+			Vector3(0, -0.002, 0.280), Vector3.ZERO, 0.002, 6)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.030, 0.014, 0.09),
+			Vector3(0, 0.075, 0.245), Vector3(-12, 0, 0), 0.002, 6)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.038, 0.082, 0.012),
+			Vector3(0, 0.028, 0.299), Vector3.ZERO, 0.0012, 6)
+	return root
+
+
+## AWM 狙击步枪（三角洲在册 Accuracy International AWM 系，.338 Lapua
+## Magnum——2026-12-06 全新并册·狙击类第二把与 M700 并列；img_01 主参考）：
+## ① AI 式超长栓狙两段体量：粗重长枪管（Ø0.038×0.63 占全长近半，带纵向
+##    减重刻线 fluting）+ 短柱状枪口（原厂无制退器）
+## ② AI 底盘枪托两段式（fde 沙色）：上段底盘+贴腮面+下段托底（前后两段
+##    间为大圆孔镂空——拇指孔 thumbhole 一体握把连中空骨架下托）+ 黑橡胶
+##    托底垫（纵向棱纹）+ 细长后脚撑
+## ③ 圆形钢机匣（Ø0.048）+ 右侧大球头拉机柄向后下弯折 + 机匣右侧
+##    「SDYOGMII 20330」激光刻字（mark_label）
+## ④ 机匣顶全长皮卡汀尼短导轨装镜（轨基+楔齿×12，覆机匣并前延上枪管尾）
+## ⑤ 自带 8× 大倍率密位镜（镜体=枪身件，scope kind=sniper 语义）：双镜环
+##    骑轨 + 主镜筒 + 大物镜 + 太阳遮光筒 + 目镜杯 + 双调钮（顶/侧）+
+##    大滚花镜环锁紧螺×2（img_01/02 官方标注）
+## ⑥ 穹顶套件护木：黑色聚合物长条镂空槽×3/侧 + 圆孔散热×2/侧（img_01）
+## ⑦ 5 发盒式弹匣（mag_awm 命名节点：匣体+微前倾底板——img_03/05 弹匣
+##    清晰，外露可见形态）
+## ⑧ AWM 两脚架收拢贴护木侧（脚架横杆+双支腿向后收拢+支脚——img_02
+##    折叠形态直读）
+static func _old5_awm() -> Node3D:
+	var root := Node3D.new()
+	var mats := _old5_mats()
+	var dark: StandardMaterial3D = mats["dark"]
+	var khaki: StandardMaterial3D = mats["khaki"]
+	var steel: StandardMaterial3D = mats["steel"]
+	# ③ 圆形钢机匣（开筒，尾盖封、前口由枪管尾填充）
+	GUN_LIB.tube(root, dark, 0.22, 0.048, Vector3(0, 0.055, -0.020),
+			Vector3(90, 0, 0), 0.005, 0, null, 3, 24)
+	# ④ 机匣顶皮卡汀尼短导轨（7 轮差距一票否决修复：轨基 y 0.094→0.082
+	# 底面 0.077 嵌机匣筒顶 0.079——消 10mm 悬浮气隙；楔齿随动 0.089）+
+	# 前延段桥接垫块（轨前段底下是枪管顶 0.074——垫块嵌枪管 5.5mm 上托
+	# 轨底 2.5mm 双嵌，z 后端伸入机匣区，消前段气隙）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.030, 0.010, 0.34),
+			Vector3(0, 0.082, -0.10), Vector3.ZERO, 0.0015, 8)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.026, 0.014, 0.16),
+			Vector3(0, 0.077, -0.20), Vector3.ZERO, 0.001, 4)
+	for i in 12:
+		GUN_LIB.chamfer_box(root, steel, Vector3(0.032, 0.005, 0.012),
+				Vector3(0, 0.089, -0.253 + 0.0325 * float(i)), Vector3.ZERO,
+				0.001, 6)
+	# ① 粗重长枪管（9 轮差距：管径 0.038→0.048 加粗至护木高 0.075 的
+	# ~40%Ø，img_03 重管体量；Ø0.048×0.63 z -0.10..-0.73）+ 纵向减重
+	# 刻线 fluting×5 随管面重排（两侧各 2 y ±0.0169 + 顶 1，x ±0.017
+	# 贴新管面半嵌，0.005×0.006×0.18）
+	GUN_LIB.barrel(root, dark, 0.63, 0.048, Vector3(0, 0.055, -0.415),
+			Vector3(90, 0, 0), 0, 36)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.005, 0.006, 0.18),
+			Vector3(-0.017, 0.0719, -0.625), Vector3.ZERO, 0.0005, 2)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.005, 0.006, 0.18),
+			Vector3(-0.017, 0.0381, -0.625), Vector3.ZERO, 0.0005, 2)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.005, 0.006, 0.18),
+			Vector3(0.017, 0.0719, -0.625), Vector3.ZERO, 0.0005, 2)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.005, 0.006, 0.18),
+			Vector3(0.017, 0.0381, -0.625), Vector3.ZERO, 0.0005, 2)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.006, 0.005, 0.18),
+			Vector3(0, 0.0795, -0.625), Vector3.ZERO, 0.0005, 2)
+	# ⑦ 泰坦消音器（9 轮差距：筒 0.34→0.24 精确 6 倍管径且托段占比回抬；
+	# 筒 Ø0.056→0.064 套加粗管 0.048；平端面圆片闭口（差距 5「端面削
+	# 平」）、前盖阶梯环保留、泄气孔排×3 随筒径外移）
+	GUN_LIB.tube(root, dark, 0.24, 0.064, Vector3(0, 0.055, -0.845),
+			Vector3(90, 0, 0), 0.006, 0, null, 3, 28)
+	GUN_LIB.barrel(root, dark, 0.008, 0.064, Vector3(0, 0.055, -0.957),
+			Vector3(90, 0, 0), 0, 28)
+	GUN_LIB.tube(root, dark, 0.012, 0.066, Vector3(0, 0.055, -0.955),
+			Vector3(90, 0, 0), 0.004, 0, null, 3, 16)
+	GUN_LIB.barrel(root, steel, 0.010, 0.006, Vector3(-0.0325, 0.055, -0.80),
+			Vector3(0, 0, 90), 0, 10)
+	GUN_LIB.barrel(root, steel, 0.010, 0.006, Vector3(-0.0325, 0.055, -0.86),
+			Vector3(0, 0, 90), 0, 10)
+	GUN_LIB.barrel(root, steel, 0.010, 0.006, Vector3(0.0325, 0.055, -0.83),
+			Vector3(0, 0, 90), 0, 10)
+	# ② AI 底盘枪托两段式（9 轮差距★1 托段加长：前托 0.27→0.32 后包
+	# 一段机匣（z -0.135..0.185）+ 拇指孔带/后段骨架整体后移——托段
+	# 占比向 45% 回抬；前宽后窄收分、后段窄体 0.044 骨架下托；全段
+	# khaki 淡卡其）
+	GUN_LIB.chamfer_box(root, khaki, Vector3(0.054, 0.072, 0.32),
+			Vector3(0, 0.006, 0.025), Vector3(-1, 0, 0), 0.0025, 14)
+	# 拇指孔带上下板前后段（9 轮随带后移 +0.047：缺口区 z 0.214..0.262
+	# 环整圆全露）
+	GUN_LIB.chamfer_box(root, khaki, Vector3(0.054, 0.020, 0.034),
+			Vector3(0, 0.030, 0.197), Vector3(-1, 0, 0), 0.002, 10)
+	GUN_LIB.chamfer_box(root, khaki, Vector3(0.054, 0.020, 0.034),
+			Vector3(0, 0.030, 0.279), Vector3(-1, 0, 0), 0.002, 10)
+	GUN_LIB.chamfer_box(root, khaki, Vector3(0.054, 0.022, 0.034),
+			Vector3(0, -0.019, 0.197), Vector3(-1, 0, 0), 0.002, 10)
+	GUN_LIB.chamfer_box(root, khaki, Vector3(0.054, 0.022, 0.034),
+			Vector3(0, -0.019, 0.279), Vector3(-1, 0, 0), 0.002, 10)
+	# 大圆拇指孔包边环（9 轮差距★2：孔径 0.056→0.063=握把宽 0.042×1.5
+	# 倍达标；环心 y 0.002、随带移 z 0.238；上下板缺口区整圆净空）
+	GUN_LIB.torus_ring(root, khaki, 0.0315, 0.0375, Vector3(0, 0.002, 0.238),
+			Vector3(0, 0, 90), 48, 24)
+	# 握把颈块（9 轮随带移+下让位 y -0.034：嵌环下弧丝带+嵌握把顶段，
+	# 孔内全圆净空不遮挡）
+	GUN_LIB.chamfer_box(root, khaki, Vector3(0.046, 0.012, 0.048),
+			Vector3(0, -0.034, 0.237), Vector3.ZERO, 0.002, 8)
+	# 后段窄体骨架下托（9 轮随带后移 +0.073；透空窗 20mm 收敛保持）
+	GUN_LIB.chamfer_box(root, khaki, Vector3(0.044, 0.028, 0.17),
+			Vector3(0, 0.042, 0.375), Vector3(-2, 0, 0), 0.002, 10)
+	GUN_LIB.chamfer_box(root, khaki, Vector3(0.044, 0.024, 0.16),
+			Vector3(0, -0.008, 0.371), Vector3(14, 0, 0), 0.002, 10)
+	GUN_LIB.chamfer_box(root, khaki, Vector3(0.044, 0.060, 0.014),
+			Vector3(0, 0.020, 0.455), Vector3.ZERO, 0.002, 10)
+	# 托体底缘收窄条（嵌下斜撑底、宽 0.036<撑 0.044 收分）
+	GUN_LIB.chamfer_box(root, khaki, Vector3(0.036, 0.012, 0.17),
+			Vector3(0, -0.028, 0.371), Vector3(14, 0, 0), 0.002, 8)
+	# 前段托底缘收窄条（嵌前托底 2mm 外露 10mm、宽 0.044<板 0.054）
+	GUN_LIB.chamfer_box(root, khaki, Vector3(0.044, 0.012, 0.32),
+			Vector3(0, -0.034, 0.025), Vector3(-1, 0, 0), 0.002, 8)
+	# 贴腮面（上梁顶上的高位贴腮——img_01/02 Monte Carlo 贴腮）
+	GUN_LIB.chamfer_box(root, khaki, Vector3(0.040, 0.014, 0.10),
+			Vector3(0, 0.058, 0.343), Vector3(-2, 0, 0), 0.002, 6)
+	# 托底黑橡胶缓冲垫（纵向棱纹×3，嵌尾立板 7mm）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.050, 0.092, 0.016),
+			Vector3(0, 0.018, 0.463), Vector3(-2, 0, 0), 0.0012, 10)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.004, 0.078, 0.003),
+			Vector3(-0.009, 0.018, 0.4735), Vector3.ZERO, 0.0005, 2)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.004, 0.078, 0.003),
+			Vector3(0, 0.018, 0.4735), Vector3.ZERO, 0.0005, 2)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.004, 0.078, 0.003),
+			Vector3(0.009, 0.018, 0.4735), Vector3.ZERO, 0.0005, 2)
+	# 短粗钩形后脚撑（Ø10 短杆上端嵌托底垫底区、下端亮钢球头座）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.010, 0.055, 0.010),
+			Vector3(0, -0.050, 0.463), Vector3(-14, 0, 0), 0.0008, 3)
+	var prop_ball := SphereMesh.new()
+	prop_ball.radius = 0.008
+	prop_ball.height = 0.016
+	prop_ball.radial_segments = 10
+	prop_ball.rings = 5
+	prop_ball.material = steel
+	var prop_mi := MeshInstance3D.new()
+	prop_mi.mesh = prop_ball
+	prop_mi.position = Vector3(0, -0.080, 0.473)
+	root.add_child(prop_mi)
+	# ⑤ 5 发盒式弹匣（mag_awm 命名节点：匣体+微前倾底板——外露可见）
+	var mag := Node3D.new()
+	mag.name = "mag_awm"
+	root.add_child(mag)
+	# 9 轮差距：匣体加高 0.055→0.072（+30% 外露醒目，顶仍嵌前托底
+	# 22mm）+ 前缘双 steel 亮边（免融进托体阴影）
+	GUN_LIB.chamfer_box(mag, dark, Vector3(0.036, 0.072, 0.066),
+			Vector3(0, -0.044, 0.030), Vector3(-7, 0, 0), 0.002, 6)
+	GUN_LIB.chamfer_box(mag, dark, Vector3(0.040, 0.010, 0.070),
+			Vector3(0, -0.0825, 0.028), Vector3(-7, 0, 0), 0.001, 4)
+	GUN_LIB.chamfer_box(mag, steel, Vector3(0.002, 0.072, 0.003),
+			Vector3(-0.017, -0.044, -0.002), Vector3(-7, 0, 0), 0.0004, 2)
+	GUN_LIB.chamfer_box(mag, steel, Vector3(0.002, 0.072, 0.003),
+			Vector3(0.017, -0.044, -0.002), Vector3(-7, 0, 0), 0.0004, 2)
+	# ⑥ 穹顶套件护木（黑色聚合物；7 轮差距散热孔重做：上排跑道长孔
+	# ×3/侧（0.11×0.026 圆角长孔嵌侧壁）+ 下排大圆孔阵列×3/侧
+	# Ø22——开孔密度/孔径对齐 img_01/02 穹顶护木）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.058, 0.075, 0.38),
+			Vector3(0, 0.031, -0.35), Vector3.ZERO, 0.0025, 12)
+	for zi in [0.0, -0.1, -0.2]:
+		var zz: float = -0.35 + float(zi)
+		GUN_LIB.chamfer_box(root, dark, Vector3(0.007, 0.026, 0.11),
+				Vector3(-0.0295, 0.042, zz), Vector3.ZERO, 0.002, 4)
+		GUN_LIB.chamfer_box(root, dark, Vector3(0.007, 0.026, 0.11),
+				Vector3(0.0295, 0.042, zz), Vector3.ZERO, 0.002, 4)
+		# 9 轮差距★3：黑护木上 dark 孔黑上黑不可辨→槽中央 steel 竖高光
+		# 缝（读通槽反光）+ 下排圆孔换 steel 亮孔
+		GUN_LIB.chamfer_box(root, steel, Vector3(0.0065, 0.006, 0.09),
+				Vector3(-0.0295, 0.042, zz), Vector3.ZERO, 0.0006, 2)
+		GUN_LIB.chamfer_box(root, steel, Vector3(0.0065, 0.006, 0.09),
+				Vector3(0.0295, 0.042, zz), Vector3.ZERO, 0.0006, 2)
+		GUN_LIB.barrel(root, steel, 0.008, 0.022, Vector3(-0.0295, 0.012, zz),
+				Vector3(0, 0, 90), 0, 12)
+		GUN_LIB.barrel(root, steel, 0.008, 0.022, Vector3(0.0295, 0.012, zz),
+				Vector3(0, 0, 90), 0, 12)
+	# 护木顶缘收分条（8 轮差距★3 两段体量差强化：嵌护木顶 4mm 外露
+	# 8mm、宽 0.046<护木 0.058——前段顶线收分）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.046, 0.012, 0.38),
+			Vector3(0, 0.0705, -0.35), Vector3.ZERO, 0.002, 8)
+	# ⑧ AWM 两脚架收拢（8 轮差距：7 轮双臂 rot -10 前端垂过枪管下缘→
+	# 向前折叠水平贴护木下沿——双臂 y -0.016 外露 4.5~14.5mm 不垂出、
+	# 前向圆脚贴底不越轮廓、臂间横撑，img_01 收拢形态）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.062, 0.012, 0.05),
+			Vector3(0, -0.007, -0.24), Vector3.ZERO, 0.001, 4)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.010, 0.010, 0.28),
+			Vector3(-0.011, -0.016, -0.28), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.010, 0.010, 0.28),
+			Vector3(0.011, -0.016, -0.28), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.022, 0.008, 0.008),
+			Vector3(0, -0.016, -0.34), Vector3.ZERO, 0.0006, 2)
+	GUN_LIB.barrel(root, dark, 0.010, 0.009, Vector3(-0.011, -0.016, -0.425),
+			Vector3(0, 0, 90), 0, 10)
+	GUN_LIB.barrel(root, dark, 0.010, 0.009, Vector3(0.011, -0.016, -0.425),
+			Vector3(0, 0, 90), 0, 10)
+	# ③ 大球头拉机柄（右侧向后下弯折——img_02 枪机特写；球头亮钢）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.018, 0.016, 0.022),
+			Vector3(0.028, 0.046, 0.048), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.012, 0.012, 0.038),
+			Vector3(0.034, 0.042, 0.058), Vector3(28, 0, 0), 0.0008, 3)
+	var bolt_ball := SphereMesh.new()
+	bolt_ball.radius = 0.011
+	bolt_ball.height = 0.022
+	bolt_ball.radial_segments = 12
+	bolt_ball.rings = 6
+	bolt_ball.material = steel
+	var bolt_mi := MeshInstance3D.new()
+	bolt_mi.mesh = bolt_ball
+	bolt_mi.position = Vector3(0.040, 0.026, 0.082)
+	root.add_child(bolt_mi)
+	# 机匣右侧激光刻字（img_02「SDYOGMII 20330」可读）
+	GUN_LIB.mark_label(root, "SDYOGMII 20330", Vector3(0.0295, 0.055, -0.05),
+			Vector3(0, 90, 0), 0.00022, Color(0.85, 0.86, 0.88))
+	# 抛壳口（8 轮差距：dark 口块贴 dark 机匣侧视全黑不可辨→四缘亮钢
+	# 框读出开槽——左右竖条×2 + 上下横条×2 半嵌口块面 x 0.0305）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.008, 0.030, 0.070),
+			Vector3(0.0265, 0.055, 0.005), Vector3.ZERO, 0.0006, 3)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.002, 0.038, 0.005),
+			Vector3(0.0305, 0.055, -0.0275), Vector3.ZERO, 0.0004, 2)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.002, 0.038, 0.005),
+			Vector3(0.0305, 0.055, 0.0375), Vector3.ZERO, 0.0004, 2)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.002, 0.005, 0.074),
+			Vector3(0.0305, 0.0375, 0.005), Vector3.ZERO, 0.0004, 2)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.002, 0.005, 0.074),
+			Vector3(0.0305, 0.0725, 0.005), Vector3.ZERO, 0.0004, 2)
+	# ① thumbhole 一体握把（9 轮随带移：grip_hold 命名锚 (0,-0.006,0.197)
+	# -20° 倾角——HOLD_DELTA 表同步精算 Δ = MK4 基准 − 本锚 =
+	# (0, -0.016, -0.1988)；全段 khaki）
+	var grip := Node3D.new()
+	grip.name = "grip_hold"
+	grip.position = Vector3(0, -0.006, 0.197)
+	grip.rotation_degrees = Vector3(-20, 0, 0)
+	root.add_child(grip)
+	GUN_LIB.chamfer_box(grip, khaki, Vector3(0.042, 0.055, 0.056),
+			Vector3(0, -0.0275, 0), Vector3.ZERO, 0.002, 8)
+	GUN_LIB.chamfer_box(grip, khaki, Vector3(0.044, 0.016, 0.060),
+			Vector3(0, -0.062, 0.016), Vector3(55, 0, 0), 0.002, 8)
+	# ⑤ 自带 8× 大倍率密位镜（镜体=枪身件，_finish_gun 的 sniper 分支不
+	# 重复装镜，scope kind=sniper 语义；img_01/02 官方 8 倍镜）。7 轮差距
+	# 一票否决随动：镜心 y 0.124→0.109——镜环底 0.085 嵌新轨顶 0.087，
+	# 消镜体悬浮气隙。细节（7 轮差距6）：太阳遮光筒 0.045×Ø0.052 前伸、
+	# 顶/侧双大调钮、双镜环侧向大滚花锁紧螺×2
+	GUN_LIB.torus_ring(root, dark, 0.016, 0.024, Vector3(0, 0.109, -0.215),
+			Vector3(90, 0, 0), 60, 30)
+	GUN_LIB.torus_ring(root, dark, 0.016, 0.024, Vector3(0, 0.109, -0.115),
+			Vector3(90, 0, 0), 60, 30)
+	GUN_LIB.tube(root, dark, 0.17, 0.032, Vector3(0, 0.109, -0.155),
+			Vector3(90, 0, 0), 0.003, 0, null, 3, 24)
+	GUN_LIB.tube(root, dark, 0.05, 0.046, Vector3(0, 0.109, -0.2875),
+			Vector3(90, 0, 0), 0.004, 0, null, 3, 24)
+	GUN_LIB.tube(root, dark, 0.055, 0.054, Vector3(0, 0.109, -0.335),
+			Vector3(90, 0, 0), 0.004, 0, dark, 3, 24)
+	GUN_LIB.tube(root, dark, 0.06, 0.038, Vector3(0, 0.109, -0.030),
+			Vector3(90, 0, 0), 0.003, 0, null, 3, 24)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.020, 0.018, 0.030),
+			Vector3(0, 0.133, -0.155), Vector3.ZERO, 0.001, 6)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.030, 0.018, 0.020),
+			Vector3(0.028, 0.109, -0.155), Vector3.ZERO, 0.001, 6)
+	GUN_LIB.torus_ring(root, steel, 0.017, 0.023, Vector3(0, 0.109, -0.2425),
+			Vector3(90, 0, 0), 60, 30)
+	GUN_LIB.torus_ring(root, steel, 0.017, 0.023, Vector3(0, 0.109, -0.0675),
+			Vector3(90, 0, 0), 60, 30)
+	# 大滚花镜环锁紧螺×2（9 轮差距：Ø8 光柱无滚花感→方块螺块 0.016×
+	# 0.012×0.012 亮钢嵌环带外缘 1mm 外露 11mm——img_02 滚花螺块可读）
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.016, 0.012, 0.012),
+			Vector3(-0.028, 0.109, -0.2425), Vector3.ZERO, 0.0006, 3)
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.016, 0.012, 0.012),
+			Vector3(-0.028, 0.109, -0.0675), Vector3.ZERO, 0.0006, 3)
+	return root
+
+
+## 栓动狙击（三角洲 M700，雷明顿 700 系——2026-12-06 bolt_action PH 扫描
+## 件摘除、程序化路径接管；img_01 原厂木托版主参考）：
+## ① 圆柱钢机匣（开筒 0.048，尾盖封）+ 圆柱枪机（右拉机柄下折+球头 knob）
+## ② 短 Picatinny 镜桥（轨基+楔齿×5，止于机匣段——img_01 短轨桥）
+## ③ 细长浮置枪管（Ø0.030×0.60 约占全枪 2/3，蓝黑钢）+ 裸冠口环 +
+##    枪口小准星（护耳底座+细柱——img_01 枪口小准星）
+## ④ 木前托包枪管下缘（浮置间隙 7.5mm）+ 前托端帽
+## ⑤ 铰式地板弹仓（mag_internal 命名节点：前/后地板板+中缝凹槽读铰式
+##    分缝+铰链凸+尾卡笋——img_01 地板分缝；无外露弹匣）
+## ⑥ 弯钩扳机护圈（底梁+下弓+前后全高腹板，双端嵌机匣底零悬空）+
+##    竞赛扳机（亮钢）+ 托颈过渡桥（木托-机匣刚接消背景空隙）
+## ⑦ 后托腕木握把（grip 锚原位——HOLD_DELTA 零漂移）+ Monte Carlo 木托
+##    （下段托体+高位直线贴腮+贴腮-托底过渡斜面+黑橡胶托底垫，全段棕红
+##    cherry 木纹）
+## ⑧ 自带 6× 密位镜（镜体=枪身件，_finish_gun 的 sniper 分支不重复装镜，
+##    scope kind=sniper 语义与镜座锚保留；5 轮缩比：主筒 Ø0.030≈机匣高
+##    0.6×、镜身 0.16≈机匣长 0.8×、双镜环贴机匣顶楔齿——细长上缘线）
+## 骨架狙击枪托（专属配件 HD_M14_MODS 含 skel_stock 时）原托替换分支保留：
+## 木托四件不建、skel_stock 框体原位落成（独立命名节点供审计）。
 static func _old5_sniper() -> Node3D:
 	var root := Node3D.new()
 	var mats := _old5_mats()
 	var dark: StandardMaterial3D = mats["dark"]
-	var wood: StandardMaterial3D = mats["wood"]
-	# 钢机匣（s12，尾段延伸到托腕——旧模长钢身侧影保留）+ 木前托（坐管）
-	GUN_LIB.chamfer_box(root, dark, Vector3(0.055, 0.075, 0.46),
-			Vector3(0, 0.035, -0.10), Vector3.ZERO, 0.0035, 12)
-	GUN_LIB.chamfer_box(root, wood, Vector3(0.05, 0.06, 0.32),
-			Vector3(0, 0.005, -0.41), Vector3.ZERO, 0.0028, 8)
-	# 内置供弹匣（独立命名节点 mag_internal：暗色匣体 + 钢底板微凸，
-	# 匣顶 1mm 藏进机匣底——栓动枪「几乎不露匣」的低剖面）
+	var steel: StandardMaterial3D = mats["steel"]
+	var cherry: StandardMaterial3D = mats["cherry"]
+	# ① 圆柱钢机匣（开筒，尾盖封、前口由枪管尾填充；轴心 y 0.055 与枪管
+	# 同线——img_01 机匣枪管等径过渡）
+	GUN_LIB.tube(root, dark, 0.20, 0.048, Vector3(0, 0.055, -0.16),
+			Vector3(90, 0, 0), 0.005, 0, null, 3, 24)
+	# 枪机拉机柄（5 轮差距拉机柄返工：机匣后段右侧下折——根座嵌机匣右壁
+	# + 柄杆 30° 下斜向 后 + 球头 knob（img_05/07 闭锁态柄贴托侧向后）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.014, 0.014, 0.018),
+			Vector3(0.026, 0.048, -0.070), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.009, 0.009, 0.06),
+			Vector3(0.030, 0.038, -0.098), Vector3(30, 0, 0), 0.0008, 3)
+	var knob := SphereMesh.new()
+	knob.radius = 0.0085
+	knob.height = 0.017
+	knob.radial_segments = 12
+	knob.rings = 6
+	knob.material = steel
+	var knob_mi := MeshInstance3D.new()
+	knob_mi.mesh = knob
+	knob_mi.position = Vector3(0.030, 0.026, -0.131)
+	root.add_child(knob_mi)
+	# ② 短 Picatinny 镜桥（轨基骑机匣顶 0.079 + 楔齿×5，止于机匣段）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.026, 0.008, 0.15),
+			Vector3(0, 0.0835, -0.155), Vector3.ZERO, 0.0015, 6)
+	for i in 5:
+		GUN_LIB.chamfer_box(root, steel, Vector3(0.028, 0.005, 0.012),
+				Vector3(0, 0.090, -0.215 + 0.030 * float(i)), Vector3.ZERO,
+				0.001, 5)
+	# ③ 细长浮置枪管（Ø0.030×0.66，z -0.06..-0.72——5 轮差距★1：加长
+	# 至 0.66+，蓝黑钢；尾段藏机匣）+ 裸冠口环
+	GUN_LIB.barrel(root, dark, 0.66, 0.030, Vector3(0, 0.055, -0.39),
+			Vector3(90, 0, 0), 0, 36)
+	GUN_LIB.torus_ring(root, steel, 0.0135, 0.0165, Vector3(0, 0.055, -0.713),
+			Vector3(90, 0, 0))
+	# 枪口小准星（护耳底座 + 细柱——img_01 枪口小准星）
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.014, 0.005, 0.024),
+			Vector3(0, 0.0725, -0.705), Vector3.ZERO, 0.0006, 3)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.004, 0.016, 0.004),
+			Vector3(0, 0.081, -0.705), Vector3.ZERO, 0.0006, 2)
+	# ④ 木前托包枪管下缘（浮置间隙 8mm——img_01 浮置枪管；4 轮差距★1：
+	# 压薄深度 0.050→0.044）+ 前托端帽（全段棕红 cherry，光面无自造槽）
+	GUN_LIB.chamfer_box(root, cherry, Vector3(0.044, 0.046, 0.34),
+			Vector3(0, 0.009, -0.30), Vector3.ZERO, 0.0028, 8)
+	GUN_LIB.chamfer_box(root, cherry, Vector3(0.040, 0.042, 0.026),
+			Vector3(0, 0.007, -0.457), Vector3.ZERO, 0.002, 6)
+	# ⑤ 托底木料（6 轮差距★3：机匣-护圈间空洞补齐——木段 z -0.14..0.14
+	# 上嵌机匣底 1.5mm、前接前托尾 10mm、后接托颈桥/握把钩）+ 铰式地板
+	# 弹仓（独立命名节点 mag_internal：前/后地板板贴木底、中缝凹槽内凹
+	# 4mm 读「铰式分缝细槽」+ 亮钢铰块/尾卡笋——img_01 地板分缝）
+	GUN_LIB.chamfer_box(root, cherry, Vector3(0.044, 0.030, 0.28),
+			Vector3(0, 0.0165, 0.0), Vector3.ZERO, 0.0025, 8)
 	var mag := Node3D.new()
 	mag.name = "mag_internal"
 	root.add_child(mag)
-	GUN_LIB.chamfer_box(mag, dark, Vector3(0.044, 0.045, 0.085),
-			Vector3(0, -0.024, -0.02), Vector3.ZERO, 0.002, 4)
-	GUN_LIB.chamfer_box(mag, dark, Vector3(0.052, 0.012, 0.095),
-			Vector3(0, -0.049, -0.02), Vector3.ZERO, 0.001, 3)
-	# 枪管（36 段重管 + 枪口螺纹环×2）
-	GUN_LIB.barrel(root, dark, 0.48, 0.044, Vector3(0, 0.038, -0.72),
-			Vector3(90, 0, 0), 2, 36)
-	# 自带密位镜（镜体=枪身件，_finish_gun 的 sniper 分支不重复装镜）：
-	# 主镜筒开筒 + 物镜罩（前环露亮钢口）+ 目镜筒 + 眼杯环 + 双镜环 + 双镜柱
-	GUN_LIB.tube(root, dark, 0.20, 0.070, Vector3(0, 0.105, -0.30),
-			Vector3(90, 0, 0), 0.003, 0, null, 3, 32)
-	GUN_LIB.tube(root, dark, 0.06, 0.090, Vector3(0, 0.105, -0.405),
-			Vector3(90, 0, 0), 0.004, 0, null, 3, 32)
-	GUN_LIB.torus_ring(root, dark, 0.041, 0.048, Vector3(0, 0.105, -0.435),
-			Vector3(90, 0, 0))
-	GUN_LIB.tube(root, dark, 0.10, 0.056, Vector3(0, 0.105, -0.20),
-			Vector3(90, 0, 0), 0.003, 0, null, 3, 32)
-	GUN_LIB.torus_ring(root, dark, 0.024, 0.030, Vector3(0, 0.105, -0.152),
-			Vector3(90, 0, 0))
-	GUN_LIB.torus_ring(root, dark, 0.033, 0.041, Vector3(0, 0.105, -0.24),
-			Vector3(90, 0, 0))
-	GUN_LIB.torus_ring(root, dark, 0.033, 0.041, Vector3(0, 0.105, -0.36),
-			Vector3(90, 0, 0))
-	GUN_LIB.chamfer_box(root, dark, Vector3(0.016, 0.03, 0.02),
-			Vector3(0, 0.07, -0.24), Vector3.ZERO, 0.0008, 3)
-	GUN_LIB.chamfer_box(root, dark, Vector3(0.016, 0.03, 0.02),
-			Vector3(0, 0.07, -0.36), Vector3.ZERO, 0.0008, 3)
-	# 枪机球柄（右后：柄杆贴机匣右面 + 球头）+ 抛壳口（右亮钢）
-	GUN_LIB.chamfer_box(root, dark, Vector3(0.014, 0.014, 0.10),
-			Vector3(0.034, 0.045, 0.04), Vector3.ZERO, 0.0008, 3)
-	GUN_LIB.chamfer_box(root, dark, Vector3(0.02, 0.02, 0.02),
-			Vector3(0.034, 0.045, 0.095), Vector3.ZERO, 0.001, 2)
-	GUN_LIB.chamfer_box(root, dark, Vector3(0.004, 0.024, 0.07),
-			Vector3(0.0285, 0.04, -0.02), Vector3.ZERO, 0.0008, 3)
-	# 后托腕（指棱高模握把、后倾 15°）——grip() 顶锚=旋转支点，旧
-	# _add_grip 中心锚=旋转支点，迁移用矢量式（含 z！）：
-	# pos = 旧盒心 + Rx(−15°)·(0, 0.07, 0) = (0, -0.055+0.0676, 0.10-0.0181)
-	# = (0, 0.0126, 0.0819)——8 角点与旧模偏差 ≤0.03mm（矩阵精算）
-	GUN_LIB.grip(root, dark, 0.14, Vector3(0, 0.0126, 0.0819), 15.0,
-			0.05, 0.09)
-	# 枪托（木，微下斜 3°）+ 抬腮板 + 橡胶托底板——骨架狙击枪托（2026-10-29
-	# 专属配件，HD_M14_MODS 含 skel_stock 时）原托替换：木托三件不建，骨架
-	# 托框体原位落成（独立命名节点 skel_stock 供审计；锚取托腕锚/旧托两端，
-	# 与写实枪模路径 _attach_skel_stock 共用同一 sculpt 工厂）
+	GUN_LIB.chamfer_box(mag, dark, Vector3(0.044, 0.010, 0.034),
+			Vector3(0, 0.004, -0.075), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.chamfer_box(mag, dark, Vector3(0.042, 0.006, 0.058),
+			Vector3(0, 0.0035, -0.0935), Vector3.ZERO, 0.0006, 3)
+	GUN_LIB.chamfer_box(mag, dark, Vector3(0.044, 0.010, 0.030),
+			Vector3(0, 0.004, -0.14), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.chamfer_box(mag, steel, Vector3(0.024, 0.010, 0.014),
+			Vector3(0, 0.006, -0.054), Vector3.ZERO, 0.0006, 2)
+	GUN_LIB.chamfer_box(mag, steel, Vector3(0.016, 0.008, 0.013),
+			Vector3(0, 0.005, -0.150), Vector3.ZERO, 0.0006, 2)
+	# ⑥ 经典弯钩椭圆扳机护圈（6 轮差距特征11 + 5 轮差距「压扁 3:1 嵌木」：
+	# 椭圆环 rot(0,0,90) 环面立 YZ、local Z ×2.8 沿枪轴拉长（环 z
+	# -0.081..0.065 全段嵌进托底木料/托颈木段内）；两连接块上嵌机匣底
+	# 0.5mm、下接环弧——双端零悬空）+ 竞赛扳机（亮钢）
+	GUN_LIB.chamfer_box(root, steel, Vector3(0.008, 0.030, 0.007),
+			Vector3(0, 0.010, -0.002), Vector3.ZERO, 0.0008, 3)
+	var guard := GUN_LIB.torus_ring(root, dark, 0.023, 0.029,
+			Vector3(0, 0.001, -0.008), Vector3(0, 0, 90))
+	guard.scale = Vector3(1.0, 1.0, 2.8)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.012, 0.018, 0.012),
+			Vector3(0, 0.0225, -0.037), Vector3.ZERO, 0.0008, 3)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.012, 0.018, 0.012),
+			Vector3(0, 0.0225, 0.021), Vector3.ZERO, 0.0008, 3)
+	# 托颈过渡桥（木托-机匣刚接：上嵌机匣底、下插握把钩顶）
+	GUN_LIB.chamfer_box(root, cherry, Vector3(0.040, 0.030, 0.10),
+			Vector3(0, 0.0185, 0.082), Vector3(-10, 0, 0), 0.002, 6)
+	# ⑦ 后托腕弯钩握把（6 轮差距★2：直角方块→三段弯钩曲线——grip_hold
+	# 命名锚原位 (0,0.0126,0.0819) 带 -18° 倾角，HOLD_DELTA 零漂移；
+	# 上段直立+中段 40° 回勾+底帽 55°，尾钩向托体前壁收）
+	var wrist := Node3D.new()
+	wrist.name = "grip_hold"
+	wrist.position = Vector3(0, 0.0126, 0.0819)
+	wrist.rotation_degrees = Vector3(-18, 0, 0)
+	root.add_child(wrist)
+	GUN_LIB.chamfer_box(wrist, cherry, Vector3(0.036, 0.055, 0.052),
+			Vector3(0, -0.0275, 0), Vector3.ZERO, 0.002, 6)
+	GUN_LIB.chamfer_box(wrist, cherry, Vector3(0.036, 0.050, 0.050),
+			Vector3(0, -0.072, 0.012), Vector3(40, 0, 0), 0.002, 6)
+	GUN_LIB.chamfer_box(wrist, cherry, Vector3(0.038, 0.020, 0.056),
+			Vector3(0, -0.104, 0.024), Vector3(55, 0, 0), 0.002, 6)
+	# Monte Carlo 木托（6 轮差距★1/★2「连续放样重建」：全高核心板 0.040×
+	# 0.085×0.26 竖贯托体（y -0.068..0.017）——任何段间不再可能透出背景；
+	# MC 贴腮隆起与托底垫深嵌核心板 7/15mm，握把钩尾插核心板前区 46mm；
+	# 下缘近直线缓落（前托底 -0.014 → 托底 -0.062）；全段 cherry 光面）
+	# ——骨架狙击枪托（专属配件，HD_M14_MODS 含 skel_stock 时）原托替换：
+	# 木托三件不建，骨架托框体原位落成（独立命名节点 skel_stock 供审计；
+	# z 0.135..0.365）
 	if OS.get_environment("HD_M14_MODS").contains("skel_stock"):
-		root.add_child(_skel_stock_node(0.135, 0.465, 0.042, -0.062))
+		root.add_child(_skel_stock_node(0.135, 0.365, 0.030, -0.058))
 	else:
-		GUN_LIB.chamfer_box(root, wood, Vector3(0.05, 0.10, 0.34),
-				Vector3(0, -0.045, 0.30), Vector3(-3, 0, 0), 0.003, 10)
-		GUN_LIB.chamfer_box(root, wood, Vector3(0.045, 0.05, 0.12),
-				Vector3(0, 0.015, 0.40), Vector3.ZERO, 0.002, 6)
-		GUN_LIB.chamfer_box(root, dark, Vector3(0.054, 0.11, 0.014),
-				Vector3(0, -0.036, 0.47), Vector3(-3, 0, 0), 0.0012, 6)
+		GUN_LIB.chamfer_box(root, cherry, Vector3(0.040, 0.085, 0.26),
+				Vector3(0, -0.0255, 0.248), Vector3(-2, 0, 0), 0.003, 10)
+		GUN_LIB.chamfer_box(root, cherry, Vector3(0.040, 0.032, 0.12),
+				Vector3(0, 0.0295, 0.262), Vector3(-4, 0, 0), 0.002, 6)
+		GUN_LIB.chamfer_box(root, dark, Vector3(0.048, 0.085, 0.016),
+				Vector3(0, -0.0315, 0.370), Vector3(-3, 0, 0), 0.0012, 6)
+	# 托颈-贴腮腕楔（上缘线连续段：接托颈桥尾 0.035 → 贴腮前缘 0.022）
+	GUN_LIB.chamfer_box(root, cherry, Vector3(0.044, 0.030, 0.05),
+			Vector3(0, 0.012, 0.154), Vector3(-12, 0, 0), 0.002, 6)
+	# ⑧ 自带 6× 密位镜（镜体=枪身件，_finish_gun 的 sniper 分支不重复装
+	# 镜，scope kind=sniper 语义与镜座锚保留；5 轮差距4：镜身缩比——主筒
+	# Ø0.030 ≈ 机匣高 0.6 倍、镜身全长 0.16 ≈ 机匣长 0.8 倍、镜座贴机匣
+	# 顶（双镜环内缘嵌楔齿 1.5mm），细长猎枪式上缘线恢复）：
+	GUN_LIB.torus_ring(root, dark, 0.0145, 0.022, Vector3(0, 0.108, -0.225),
+			Vector3(90, 0, 0))
+	GUN_LIB.torus_ring(root, dark, 0.0145, 0.022, Vector3(0, 0.108, -0.085),
+			Vector3(90, 0, 0))
+	GUN_LIB.tube(root, dark, 0.16, 0.030, Vector3(0, 0.108, -0.165),
+			Vector3(90, 0, 0), 0.002, 0, null, 3, 24)
+	GUN_LIB.tube(root, dark, 0.045, 0.044, Vector3(0, 0.108, -0.2675),
+			Vector3(90, 0, 0), 0.003, 0, null, 3, 24)
+	GUN_LIB.torus_ring(root, steel, 0.0205, 0.0245, Vector3(0, 0.108, -0.288),
+			Vector3(90, 0, 0))
+	GUN_LIB.tube(root, dark, 0.055, 0.034, Vector3(0, 0.108, -0.0575),
+			Vector3(90, 0, 0), 0.002, 0, null, 3, 24)
+	GUN_LIB.torus_ring(root, dark, 0.0155, 0.0195, Vector3(0, 0.108, -0.032),
+			Vector3(90, 0, 0))
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.014, 0.012, 0.022),
+			Vector3(0, 0.121, -0.165), Vector3.ZERO, 0.001, 3)
+	GUN_LIB.chamfer_box(root, dark, Vector3(0.022, 0.012, 0.016),
+			Vector3(0.025, 0.108, -0.165), Vector3.ZERO, 0.001, 3)
 	return root
 
 

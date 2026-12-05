@@ -20,7 +20,7 @@ const WATCHDOG_SEC := 280.0
 const GUNS := ["mk4", "m4a1", "akm", "scarh", "mp5", "p90", "uzi", "vector",
 		"mp7", "m14", "m250", "smg", "rifle", "shotgun", "pistol", "sniper",
 		"asval", "k416", "an94", "sr25", "k437", "qcq171", "tenglong",
-		"ash12", "qjb201", "mcxlt", "m3", "ar57"]
+		"ash12", "qjb201", "mcxlt", "m3", "ar57", "fs12", "awm"]
 ## 视场半角正切（75° 垂直 fov 假设）——AABB 合距用
 const HALF_FOV_TAN := 0.767
 
