@@ -3,8 +3,8 @@
 #       + 画质战场回归：开镜倍率语义/靶馆地坪分层/士兵比例/雾密度红线
 #       + 交易行页签（唯一购买入口）：页签切换/光标跨段/成交链/出发页·改枪台购买入口回收
 #       + 高模顶点红线：MK4 + 冲锋枪册六枪（mp5/p90/uzi/vector/mp7/qcq171）+
-#         步枪册十三枪（m4a1/akm/scarh/m14/asval/k416/an94/sr25/k437/tenglong/
-#         ash12/mcxlt/ar57）+ 旧五枪 + 机枪册 M250/QJB201/M3 总顶点 ≥ 8× 低模
+#         步枪册十四枪（m4a1/akm/scarh/m14/asval/k416/an94/sr25/k437/tenglong/
+#         ash12/mcxlt/ar57/mk47）+ 旧五枪 + 机枪册 M250/QJB201/M3 总顶点 ≥ 8× 低模
 #         基线（HDGunLib.POLY_MIN 表）
 #       + 持枪（胸前提枪已移除）：出发枪常驻肩射位/无胸前横端/开镜回瞄准位
 #       + 红点镜 ADS 瞄准线：镜窗改大（60×45mm）+ 窗中心过屏幕中心——
@@ -58,6 +58,16 @@ func _menu_labels_text(n: Node) -> String:
 			out += (c as Label).text + "\n"
 		out += _menu_labels_text(c)
 	return out
+
+
+## MK47 专项（27n ②）：枪身树下是否存在落在 pos ±2mm 的建模件
+## （chamfer_box 直挂时 position=盒心；旋转不改 position——弹匣井体心
+## (0,-0.055,-0.055) 的节点级存在性判据）
+func _m47_mesh_near(root: Node3D, pos: Vector3) -> bool:
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		if (mi as MeshInstance3D).position.distance_to(pos) <= 0.002:
+			return true
+	return false
 
 ## 枪模根全部 MeshInstance 顶点求和（装配审计用）
 func _mesh_verts(root: Node3D) -> int:
@@ -1731,7 +1741,7 @@ func _run() -> void:
 	#     已改弹药经济：首次进弹药经济一次性送满额，此后只买不送）
 	for gid in ["mp5", "p90", "uzi", "vector", "m4a1", "akm", "scarh", "m14",
 			"m250", "mp7", "asval", "k416", "an94", "sr25", "k437", "qcq171",
-			"tenglong", "ash12", "qjb201", "mcxlt", "m3", "ar57"]:
+			"tenglong", "ash12", "qjb201", "mcxlt", "m3", "ar57", "mk47"]:
 		var gi: Dictionary = Guns.gun_by_id(gid)
 		main._start_mission({"primary": gid, "secondary": "pistol"})
 		await frames(8)
@@ -1959,21 +1969,22 @@ func _run() -> void:
 			int(GUN_LIB.POLY_BASE["mk4"])])
 	mk4_root.free()
 
-	# 27. 高模顶点红线：步枪册十三枪（hd_gun_ar.gd 高模重建；m14 商店 DMR
+	# 27. 高模顶点红线：步枪册十四枪（hd_gun_ar.gd 高模重建；m14 商店 DMR
 	#     2026-10 并册、asval 商店特种突击步枪 2026-10 并册、k416 商店突击
 	#     步枪 2026-10 并册、an94 商店超点射突击步枪 2026-10 并册、
 	#     sr25 商店半自动 DMR 2026-10 并册、k437 .300 BLK 突击步枪
 	#     2026-10-29 并册、tenglong 5.8×42mm 国产腾龙突击步枪
 	#     2026-10-31 并册、ash12 12.7×55mm 无托重弹突击步枪 2026-11-01 并册、
 	#     mcxlt .300 BLK SIG MCX Spear LT SBR 突击步枪 2026-11-05 并册、
-	#     ar57 5.7×28mm 三角洲 S9「回响」赛季 AR57 突击步枪 2026-11-27 并册）
+	#     ar57 5.7×28mm 三角洲 S9「回响」赛季 AR57 突击步枪 2026-11-27 并册、
+	#     mk47 7.62×39mm 三角洲 S6 赛季 MK47 混血突击步枪 2026-12-06 并册）
 	#     逐把枪身根总顶点 ≥ 8× 低模基线（走
 	#     hd_guns._ar_build 分发入口，含 mag_stanag/mag_banana/mag_wide/
 	#     mag_dmr/mag_val/mag_k416/mag_an94/mag_sr25/mag_k437/mag_tenglong/
-	#     mag_ash12/mag_mcxlt/mag_ar57 独立命名弹匣节点；POLY_MIN/POLY_BASE
-	#     见 HDGunLib——门槛与 mk4 同口径 = 盒×24 + 柱×57 的 8 倍）
+	#     mag_ash12/mag_mcxlt/mag_ar57/mag_mk47 独立命名弹匣节点；POLY_MIN/
+	#     POLY_BASE 见 HDGunLib——门槛与 mk4 同口径 = 盒×24 + 柱×57 的 8 倍）
 	for gid in ["m4a1", "akm", "scarh", "m14", "asval", "k416", "an94", "sr25",
-			"k437", "tenglong", "ash12", "mcxlt", "ar57"]:
+			"k437", "tenglong", "ash12", "mcxlt", "ar57", "mk47"]:
 		var ar_root: Node3D = HDGuns._ar_build(gid)
 		var ar_verts: int = GUN_LIB.count_vertices(ar_root)
 		check("步枪 %s 高模顶点 ≥ POLY_MIN（8× 基线）" % gid,
@@ -2580,6 +2591,114 @@ func _run() -> void:
 		main.hud.set_caliber("")
 		check("HUD 口径铭牌显隐（set_caliber 空串隐藏——其他枪零改动）",
 			cal_on and not main.hud._cal_label.visible)
+
+	# 27n. MK47 商店枪专项（2026-12-06 并册·三角洲 S6 赛季新增在册 AR，
+	#      CMMG Mutant 系混血枪——AK 机匣下段+AR 上机匣/护木/枪托/握把，
+	#      7.62×39mm；册属步枪 AR_IDS，几何体在 hd_gun_ar.gd _ar_mk47）：
+	#      八件套断言（照 27m AR57 段先例）——
+	#      ① 独立命名弹匣锚点 mag_mk47 在枪身根下（四段 15° 大弧弯匣——全
+	#        AR 册最弯，换弹手沿 mag_of 锚跟随的契约件，#27 循环只查
+	#        mag_* 存在性，这里锁名；走 _ar_build 分发入口）
+	#      ② 【弹匣井/匣节点/换弹手锚三处连坐对齐——MCX-LT 匣井悬空教训
+	#        的节点级红线】：AK 弹匣井建模件（前倾 8° 浅喉井体〔R3 收窄〕，
+	#        井心 (0,-0.048,-0.055)）在根下、mag_mk47 节点原点=井口匣顶
+	#        (0,-0.034,-0.060)（匣顶隐入井内非悬空）、_ar_mag_of 换弹手锚
+	#        (0,-0.104,-0.107)（=匣中段+Δ×0.62 换算）——三锚各自锁值
+	#      ③ 简介射速「625发每分」与 cd 换算一致 ±1%（60/0.096=625.0 精确
+	#        ——img_03 烽火地带面板直读 625rpm）
+	#      ④ 全自动缺省（auto 不写 = true，面板单发/全自动；纯突击步枪不
+	#        带 cd_profile/burst/trigger_delay）+ 弹匣 20（攻略站默认容量，
+	#        30/40 发为扩容改件不入册）+ 商店表在册可购（price 3600）
+	#      ⑤ 备弹/购弹双表在表（RESERVE/AMMO_PRICE 缺键则 enter() 备弹 0 /
+	#        交易行购弹静默拒；7.62×39 与 akm 同弹族档 120 发 ×₵6）
+	#      ⑥ 后坐表 RECOIL 落位（缺键吃 [0.4,0.2,0.25] 兜底后坐爆炸——
+	#        7.62×39 中口径档 [0.22,0.08,0.12]）+ 枪声调音表 SHOT_TUNE 在
+	#        位（四层枪声 mk47 专项档：akm 档骨架 AR 架构略脆）+ ad 甲伤
+	#        字段在位（面板甲伤随裸枪口径折算 41）
+	#      ⑦ 持握锚 HOLD_DELTA 表值在位（AR 式握把家族锚 (0,0.008,-0.0768)
+	#        ——29c 全枪册 ±1.5mm 断言的表侧同源值）+ grip_hold 命名锚在
+	#        枪身根下（建模侧）
+	#      ⑧ 高模顶点红线 POLY_MIN["mk47"]=40104（R14 定线；R15~R41 基
+	#        线 …→5235→5259 后，R41 托管框架重做+弹匣交叉格+AK 长拨杆
+	#        +M-LOK 内衬：204 盒+12 柱 →POLY_BASE 5523，红线 40104 只升
+	#        不降——只增不减纪律以红线为准；逐行清点见 HDGunLib 注
+	#        释；#27 循环之外的专项锁）
+	#      ⑨ 初速 mv=715（三角洲面板口径 AKM=715 同族参照——7.62×39 同弹
+	#        同档；满改余烬枪管 752/社区基础 575 未面板核实均注明 guns.gd）
+	#      ⑩ 口径铭牌数据链 caliber_of("mk47")=="7.62×39mm"（img_01 介绍卡
+	#        头栏「7.62毫米子弹」直读）
+	var m47_root: Node3D = HDGuns._ar_build("mk47")
+	var m47_mag: Node = m47_root.find_child("mag_mk47", true, false)
+	check("MK47 独立命名弹匣锚点 mag_mk47 在根下", m47_mag != null,
+		"node=%s" % (str(m47_mag.name) if m47_mag != null else "无"))
+	check("MK47 弹匣井建模件在根下（井心 (0,-0.034,-0.055)——三处连坐之井·R31 前倾 14° 浅喉井体 as-built）",
+		m47_mag != null and _m47_mesh_near(m47_root,
+			Vector3(0, -0.034, -0.055)),
+		"well=%s" % str(_m47_mesh_near(m47_root, Vector3(0, -0.034, -0.055))))
+	check("MK47 下插匣节点=井口匣顶 (0,-0.034,-0.060)（三处连坐之匣——匣顶隐入井内非悬空）",
+		m47_mag != null
+			and (m47_mag as Node3D).position.distance_to(
+				Vector3(0, -0.034, -0.060)) <= 0.002
+			and (m47_mag as Node3D).position.y < -0.02,
+		"mag=%s" % (str((m47_mag as Node3D).position)
+			if m47_mag != null else "无节点"))
+	check("MK47 换弹手锚 mag_of=(0,-0.099,-0.111)（三处连坐之手锚——R40 匣 0.250 十四段 2.4° 弧步点前倾 12°+Δ×0.62）",
+		HDGuns._ar_mag_of("mk47").get("pos", Vector3.INF).distance_to(
+			Vector3(0, -0.099, -0.111)) <= 0.002,
+		"pos=%s" % str(HDGuns._ar_mag_of("mk47").get("pos", "缺")))
+	m47_root.free()
+	var m47_def: Dictionary = Guns.gun_by_id("mk47")
+	var m47_rpm := 60.0 / float(m47_def["cd"])
+	check("MK47 简介射速 625发每分与 cd 换算一致（±1%，img_03 面板直读）",
+		str(m47_def["desc"]).contains("625发每分")
+			and absf(m47_rpm - 625.0) / 625.0 <= 0.01,
+		"cd=%s rpm=%.1f" % [str(m47_def["cd"]), m47_rpm])
+	check("MK47 全自动缺省 + 弹匣 20 + 无特殊机制字段 + 商店表在册",
+		bool(m47_def.get("auto", true)) and int(m47_def["mag"]) == 20
+			and not m47_def.has("cd_profile") and not m47_def.has("burst")
+			and not m47_def.has("trigger_delay")
+			and not Guns.shop_gun_by_id("mk47").is_empty(),
+		"auto=%s mag=%s shop=%s" % [str(m47_def.get("auto")),
+			str(m47_def.get("mag")), str(not Guns.shop_gun_by_id("mk47").is_empty())])
+	check("MK47 备弹/购弹双表在表（7.62×39 弹族 120 发 ×₵6 与 akm 同单价档）",
+		(HDData.RESERVE as Dictionary).has("mk47")
+			and (HDData.AMMO_PRICE as Dictionary).has("mk47")
+			and int(HDData.RESERVE["mk47"]) == 120
+			and int(HDData.AMMO_PRICE["mk47"]) == 6,
+		"reserve=%s price=%s" % [str(HDData.RESERVE.get("mk47", "缺")),
+			str(HDData.AMMO_PRICE.get("mk47", "缺"))])
+	check("MK47 后坐表 RECOIL 落位 + 枪声调音表 SHOT_TUNE 在位 + ad 甲伤字段在位",
+		(HDGuns.RECOIL as Dictionary).has("mk47")
+			and (HDAudio.SHOT_TUNE as Dictionary).has("mk47")
+			and m47_def.has("ad") and int(m47_def["ad"]) == 41,
+		"recoil=%s tune=%s ad=%s" % [str((HDGuns.RECOIL as Dictionary).get("mk47",
+				"缺")), str((HDAudio.SHOT_TUNE as Dictionary).has("mk47")),
+			str(m47_def.get("ad", "缺"))])
+	check("MK47 持握锚 HOLD_DELTA 表值在位（AR 家族同锚 (0,0.008,-0.0768)）",
+		HDGuns.HOLD_DELTA.has("mk47")
+			and (HDGuns.HOLD_DELTA["mk47"] as Vector3).distance_to(
+				Vector3(0, 0.008, -0.0768)) <= 0.0005,
+		"delta=%s" % str(HDGuns.HOLD_DELTA.get("mk47", "缺")))
+	var m47_hold: Node3D = HDGuns._ar_build("mk47")
+	var m47_grip: Node = m47_hold.find_child("grip_hold", true, false)
+	check("MK47 grip_hold 命名锚建模在位（顶锚 (0,-0.030,0.075)）",
+		m47_grip != null
+			and (m47_grip as Node3D).position.distance_to(
+				Vector3(0, -0.030, 0.075)) <= 0.0015,
+		"grip=%s" % (str((m47_grip as Node3D).position)
+			if m47_grip != null else "无节点"))
+	var m47_verts: int = GUN_LIB.count_vertices(m47_hold)
+	check("MK47 高模顶点 ≥ POLY_MIN 40104（R14 定线；R15/R16 基线回落红线保持——只升不降）",
+		m47_verts >= int(GUN_LIB.POLY_MIN["mk47"]),
+		"verts=%d min=%d base=%d" % [m47_verts, int(GUN_LIB.POLY_MIN["mk47"]),
+			int(GUN_LIB.POLY_BASE["mk47"])])
+	m47_hold.free()
+	check("MK47 初速 mv=715（三角洲面板口径，AKM=715 同族参照）",
+		is_equal_approx(float(m47_def.get("mv", 0.0)), 715.0),
+		"mv=%s" % str(m47_def.get("mv")))
+	check("MK47 口径铭牌数据链（caliber_of=7.62×39mm）",
+		Guns.caliber_of("mk47") == "7.62×39mm",
+		"mk47=%s" % Guns.caliber_of("mk47"))
 
 	# 28. 高模顶点红线：旧五枪（pistol/smg/rifle/shotgun/sniper，原
 	#     _build_gun_visual 内联 BoxMesh 分支高模重建）逐把枪身根总顶点
@@ -3882,6 +4001,32 @@ func _run() -> void:
 	main.guns.update(1.0 / 60.0)
 	check("ar57 长程射速达表值 950rpm（5.7 高射速轻弹档）",
 		absf(a57_shots - 79.2) <= 2.2, "shots=%d/300帧（5s）" % a57_shots)
+	# mk47 625rpm（2026-12-06 并册·img_03 面板直读，cd 0.096 ≈ 5.76 帧/发
+	# 结转冷却）：无扳机延迟纯全自动；满弹 20 进场（默认 20 发弯匣容量）+
+	# 5s 按压实测期望 625×5/60 ≈ 52.1 发
+	main._start_mission({"primary": "mk47", "secondary": "pistol"})
+	await frames(8)
+	check("mk47 满弹 20 进场（默认 20 发弯匣容量）",
+		main.guns.ammo == 20 and main.guns._mag_cap() == 20,
+		"ammo=%d cap=%d" % [main.guns.ammo, main.guns._mag_cap()])
+	main.guns.ammo = 999
+	main.guns.update(1.0 / 60.0)
+	Input.action_press("hd_fire")
+	main.guns.update(1.0 / 60.0)
+	var m47_first: int = 999 - main.guns.ammo
+	Input.action_release("hd_fire")
+	check("mk47 按下当帧即出弹（无扳机延迟纯全自动）", m47_first >= 1,
+		"first_frame_shots=%d" % m47_first)
+	main.guns.ammo = 999
+	main.guns.update(1.0 / 60.0)
+	Input.action_press("hd_fire")
+	for i in 300:
+		main.guns.update(1.0 / 60.0)
+	Input.action_release("hd_fire")
+	var m47_shots: int = 999 - main.guns.ammo
+	main.guns.update(1.0 / 60.0)
+	check("mk47 长程射速达表值 625rpm（7.62×39 中口径慢节拍档）",
+		absf(m47_shots - 52.1) <= 2.2, "shots=%d/300帧（5s）" % m47_shots)
 	# 其余枪零延迟抽查：rifle 按下当帧即出弹（trigger_delay 缺省 0）
 	main._start_mission({"primary": "rifle", "secondary": "pistol"})
 	await frames(8)
@@ -4404,7 +4549,8 @@ func _run() -> void:
 	# k416 0.0682→879.8 vs「880」、an94 0.1→600.0 vs「600」（超点射首对 1800
 	# 在 desc 里不邻「发每分」不参与机读，档案位校验见 27c）、mcxlt
 	# 0.0714→840.3 vs「840」（S8 季中调整后档）、m3 0.0619→969.3 vs「970」、
-	# ar57 0.0632→949.4 vs「950」（用户定案 950、面板 900 注明）
+	# ar57 0.0632→949.4 vs「950」（用户定案 950、面板 900 注明）、
+	# mk47 0.096→625.0 vs「625」（img_03 面板直读精确换算）
 	var rpm_re := RegEx.new()
 	rpm_re.compile("(\\d+)发每分")
 	var rpm_bad: Array = []
@@ -4416,7 +4562,7 @@ func _run() -> void:
 		var actual := 60.0 / float(g_def["cd"])
 		if absf(actual - claim) / claim > 0.01:
 			rpm_bad.append("%s %.1f≠%.0f" % [str(g_def["id"]), actual, claim])
-	check("desc「N发每分」与 cd 换算一致（±1%，十五处 m250/mp7/m14/asval/k416/an94/sr25/k437/qcq171/tenglong/ash12/qjb201/mcxlt/m3/ar57）", rpm_bad.is_empty(),
+	check("desc「N发每分」与 cd 换算一致（±1%，十六处 m250/mp7/m14/asval/k416/an94/sr25/k437/qcq171/tenglong/ash12/qjb201/mcxlt/m3/ar57/mk47）", rpm_bad.is_empty(),
 		str(rpm_bad))
 	# 切枪不继承冷却：狙击开一枪（cd 1.2）→ 切副枪 fire_cd 清零
 	main._start_mission({"primary": "sniper", "secondary": "pistol"})

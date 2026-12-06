@@ -1682,10 +1682,14 @@ func _initialize() -> void:
 	# 通用机枪·原型 MG3·MG42 系散热孔护筒/左侧弹链+迷彩弹箱/鱼尾托）；
 	# 2026-11-27 商店枪 AR57 并册追加（5.7×28mm 三角洲 S9「回响」赛季
 	# AR57 突击步枪·原型 AR-57 转换套件·P90 式顶部横插 50 发弹匣/AR-15
-	# 下机匣弹井抛壳/顶置后移拉机柄/四面包皮导轨护木/侧折三角镂空托）
+	# 下机匣弹井抛壳/顶置后移拉机柄/四面包皮导轨护木/侧折三角镂空托）；
+	# 2026-12-06 商店枪 MK47 并册追加（7.62×39mm 三角洲 S6 赛季 MK47
+	# 突击步枪·CMMG Mutant 系混血枪·AK 机匣+AR 上机匣/四段 15° 大弧
+	# 弯匣/AR 伸缩托/AK 大拨杆快慢机）
 	for gid in ["mp5", "p90", "uzi", "vector", "m4a1", "akm", "scarh", "mk4",
 			"m250", "mp7", "m14", "asval", "k416", "an94", "sr25", "k437",
 			"qcq171", "tenglong", "ash12", "qjb201", "mcxlt", "m3", "ar57",
+			"mk47",
 			"knife", "pistol", "smg", "rifle", "shotgun", "fs12", "awm", "sniper"]:
 		if not main.stash.guns_owned.has(gid):
 			main.stash.guns_owned.append(gid)
@@ -1745,12 +1749,14 @@ func _initialize() -> void:
 	# 2026-11-05 并册追加——全长一体轨放倒瞄具枪，改装镜走通用挂载必须在位；
 	# M3 2026-11-06 并册追加——机枪册裸轨放倒表尺枪，改装镜走通用挂载
 	# 必须在位；AR57 2026-11-27 并册追加——顶匣轨直立准星+折叠照门枪，
-	# 改装镜走通用挂载必须在位）
+	# 改装镜走通用挂载必须在位；MK47 2026-12-06 并册追加——贯通轨前后
+	# 立式机械瞄具枪，改装镜走通用挂载必须在位）
 	if not main.stash.scopes_owned.has("reddot"):
 		main.stash.scopes_owned.append("reddot")
 	for gid0 in ["mp5", "p90", "uzi", "vector", "m4a1", "akm", "scarh", "mk4",
 			"m250", "mp7", "m14", "asval", "k416", "an94", "sr25", "k437",
 			"qcq171", "tenglong", "ash12", "qjb201", "mcxlt", "m3", "ar57",
+			"mk47",
 			"pistol", "smg", "rifle", "shotgun", "fs12", "awm", "sniper"]:
 		main.stash.loadout = {"primary": gid0, "secondary": "pistol"}
 		main._enter_range()

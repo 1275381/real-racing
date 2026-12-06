@@ -355,6 +355,14 @@ const RECOIL := {
 	# 顶部的重心高沿线不影响垂直冲量）；水平漂移 0.09 窄档（腰射精度 60
 	# 偏好 + 直托抵肩线，高射速横漂放大就压不住）
 	"ar57": [0.15, 0.07, 0.09],
+	# mk47 7.62×39mm 混血步枪（2026-12-06 商店枪·三角洲 S6 赛季 MK47，
+	# CMMG Mutant 系 AK 机匣+AR 上机匣，625rpm 全自动）：7.62×39 中口径档
+	# 比 akm（同弹 0.24）柔一档——AR 系直托抵肩线 + 缓冲托吃后坐（三角洲
+	# 官方文案「后坐力较大」但枪体架构比木托 AKM 可控，单发上顶取 7.62
+	# 步枪档低位）；连发累增 0.08（625rpm 慢节拍冲量累积温和、介于 scarh
+	# 0.07 与 akm 档之间——中口径连发仍有推背感）；水平漂移 0.12（7.62×39
+	# 弹侧冲比 5.56 宽一档、AR 托直线抵肩压住——官方「后坐力较大」落位）
+	"mk47": [0.22, 0.08, 0.12],
 }
 
 var player           # HDPlayer（鸭子类型：读 cam/dead，写 recoil_pitch/recoil_yaw/ads/zoom）
@@ -4106,6 +4114,7 @@ func _finish_gun(root: Node3D, gun_id: String, anchor: Vector3) -> Node3D:
 			or gun_id == "mcxlt"
 			or gun_id == "m3"
 			or gun_id == "ar57"
+			or gun_id == "mk47"
 			or gun_id == "shotgun"
 			or gun_id == "fs12"
 			or gun_id == "awm") \
@@ -4171,6 +4180,10 @@ func _finish_gun(root: Node3D, gun_id: String, anchor: Vector3) -> Node3D:
 		# 准星 + 弹匣盒后方折叠平贴照门为考证建模件（_ar_ar57 ⑥，ref_02/
 		# ref_05），叠 iron 兜底片会悬浮顶匣轨顶与真实瞄具叠影；改装镜
 		# 照常落 else 通用挂载，不设 pass 吞镜分支
+		# mk47 同例（2026-12-06 商店枪·MK47 突击步枪·步枪册）：导轨前后各
+		# 一小型机械照门/准星立起为考证建模件（_ar_mk47 ★③，features img_01
+		# 裸枪前后立轨瞄具），叠 iron 兜底片会悬浮轨顶与真实瞄具叠影；改装
+		# 镜照常落 else 通用挂载，不设 pass 吞镜分支
 		pass
 	# sr25（2026-10-26 用户定案原厂不带镜——自带 2.5-8 倍镜已从 _ar_sr25 拆除）：
 	# iron 走上方建模机瞄分支（不叠兜底片）；改装镜（reddot/holo/optic/thermal）
@@ -5037,6 +5050,11 @@ const HOLD_DELTA := {
 	# （AR 式握把与 k416/k437/tenglong/ash12/mcxlt 同锚，29c 持握锚 ±1.5mm
 	# 断言同链）
 	"ar57": Vector3(0, 0.008, -0.0768),
+	# mk47 精算：Δ = MK4 基准 (0,-0.022,-0.0018) − hd_gun_ar _ar_mk47 握把
+	# 顶锚 grip(pos=(0,-0.030,0.075)) = (0, -0.022+0.030, -0.0018-0.075)
+	# （AR 式握把与 k416/k437/tenglong/ash12/mcxlt/ar57 同锚，29c 持握锚
+	# ±1.5mm 断言同链）
+	"mk47": Vector3(0, 0.008, -0.0768),
 	"knife": Vector3(0, -0.038, -0.0118),   # 匕首：grip_hold 锚(0,0.016,0.01)→MK4 基准(0,-0.022,-0.0018)
 	"pistol": Vector3(0, -0.0263, -0.0348),
 	"smg": Vector3(0, 0.0190, -0.1321),
@@ -6123,7 +6141,7 @@ static func _add_grip(parent: Node3D, pos: Vector3, mat: Material,
 	return mi
 
 const AR_IDS := ["m4a1", "akm", "scarh", "m14", "asval", "k416", "an94", "sr25",
-		"k437", "tenglong", "ash12", "mcxlt", "ar57"]
+		"k437", "tenglong", "ash12", "mcxlt", "ar57", "mk47"]
 # m14（2026-10 商店枪 M14 射手步枪）：官方考证 DMR 并入步枪册——几何体在
 # hd_gun_ar.gd _ar_m14（HDGunLib 高模件，枪体量比 SCAR-H 更长）
 # asval（2026-10 商店枪 AS Val 特种突击步枪）：官方考证 9×39mm 亚音速一体
@@ -6167,6 +6185,13 @@ const AR_IDS := ["m4a1", "akm", "scarh", "m14", "asval", "k416", "an94", "sr25",
 # 抛壳通道 + 右壁封闭盖板 + 顶置后移拉机柄 + 四面包皮导轨护木 + 侧折
 # 三角镂空托；射速 950rpm 为用户定案〔面板 900 注明于 guns.gd 条目〕，
 # 纯全自动不带 cd_profile/burst/trigger_delay）
+# mk47（2026-12-06 商店枪 MK47 突击步枪）：三角洲 S6 赛季新增在册 AR
+# （CMMG Mutant 系混血枪——AK 机匣下段+AR 上机匣/护木/枪托/握把，
+# 7.62×39mm）并入步枪册——几何体在 hd_gun_ar.gd _ar_mk47（HDGunLib 高
+# 模件，★混血轮廓三段拼接〔AR 方形上机匣+铝护木通长轨 / AK 弹匣井前倾
+# 12°+四段 15° 大弧弯匣 mag_mk47 独立命名节点 / AR 伸缩托+握把〕+ AK 式
+# 大拨杆快慢机 + 前后小型机械瞄具立轨 + M-LOK 双排减重槽护木 + 斜切消焰
+# 器；纯全自动不带 cd_profile/burst/trigger_delay）
 
 
 ## id 是否属于步枪册（_build_gun_visual 的分发判据）
@@ -6320,6 +6345,22 @@ static func _ar_mag_of(id: String) -> Dictionary:
 			# 盒同 p90 口径）
 			return {"pos": Vector3(0.0, 0.066, -0.085),
 					"size": Vector3(0.056, 0.038, 0.30), "show": false}
+		"mk47":
+			# ★② 7.62×39 大弧度长弯弹匣（匣节点前倾 12° + 五段 7° 弧总
+			# 包络 47° 尖端角——R23 长匣 0.200 保持；R25 验收「匣身偏宽
+			# 厚」终裁：匣长 0.200→0.190 回收 5%+格 7→5（每段 5°→7° 半
+			# 径 0.327→0.311 保持大弧），匣底 y -0.197 远低于握把底缘
+			# 7.9cm、前扫 z -0.152 贴 img_01 大弧长弯匣；R30/R32 两度校
+			# 准终值 0.225 加长 18% 大弧长弯）：真匣是枪身建
+			# 模件（mag_mk47 独立命名节点 + curved_mag 五段 7° 弧弧向前
+			# + 浅嵌线横筋 7 条（R28 减半加密 0.002）+ 纵棱×2×7，正面素
+			# 面无贴字），动画匣隐（照
+			# akm「匣形由枪身件表达」先例）；pos=换弹手锚（枪身局部匣 4
+			# 段弧步点旋转 12° 后 (0,-0.190,-0.138)——含前倾，+Δ(0,0.008,
+			# -0.0768) 后 ×0.62 ≈ (0,-0.115,-0.133)）、size=匣外形（掉匣
+			# 替身缩放基准，含弧前偏外包盒）
+			return {"pos": Vector3(0.0, -0.099, -0.111),
+					"size": Vector3(0.059, 0.210, 0.080), "show": false}
 	return {}
 
 
@@ -6407,6 +6448,18 @@ static func _ar_scope_anchor(id: String) -> Vector3:
 			# else 挂载（红点/全息 + 增高架生态自动可装——严禁 sr25 式
 			# pass 分支吞镜）
 			return Vector3(0.127, -0.06, -0.41)
+		"mk47":
+			# (my, mz, fz) = 镜座安装面高 0.112（全长顶轨密排楔齿尖——
+			# k416/k437/
+			# sr25/mcxlt 同档 0.083 档上微抬，AR 平顶贯通轨上缘一条直线）/
+			# 镜体中心 z -0.06（机匣中段——AR 镜桥通用挂位）/ 前准星 z
+			# -0.605（导轨前端立起小型准星；R5 ★1 护木顶到消焰器根随动
+			# -0.465→-0.605）——前后小型机械瞄具均为考证建模件（features
+			# ③ img_01
+			# 前后各一立轨），iron 不叠兜底机瞄片，见 _finish_gun；改装镜走
+			# 通用 else 挂载（红点/全息 + 增高架生态自动可装——严禁 sr25 式
+			# pass 分支吞镜）
+			return Vector3(0.112, -0.06, -0.605)
 	return Vector3(0.085, -0.1, -0.42)   # 兜底 = M7 机瞄位
 
 
