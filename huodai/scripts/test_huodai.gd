@@ -1273,7 +1273,7 @@ func _run() -> void:
 			and brief_txt.contains("安全箱") and brief_txt.contains("25 分钟"),
 		brief_txt.substr(0, 80))
 	check("步枪满弹·备弹=stash（首局礼物 150）",
-		main.guns.ammo == 30 and main.guns.reserve == 150
+		main.guns.ammo == 20 and main.guns.reserve == 150
 			and main.guns.reserve == main.stash.ammo_of("rifle"),
 		"ammo=%d reserve=%d stash=%d" % [main.guns.ammo, main.guns.reserve,
 			main.stash.ammo_of("rifle")])
@@ -1308,20 +1308,20 @@ func _run() -> void:
 	for i in 140:
 		main.guns.update(0.016)
 	check("换弹进度启动", had_progress)
-	check("换弹完成回满扣备弹", main.guns.ammo == 30 and main.guns.reserve == 130,
-		"ammo=%d reserve=%d（补缺口 20 发，150-20=130，局内 reserve 不再免费）" % [main.guns.ammo, main.guns.reserve])
+	check("换弹完成回满扣备弹", main.guns.ammo == 20 and main.guns.reserve == 140,
+		"ammo=%d reserve=%d（补缺口 10 发，150-10=140，局内 reserve 不再免费）" % [main.guns.ammo, main.guns.reserve])
 
 	# 6b. 极致备弹账目：实打 5 发 → 换弹 → reserve 精确 -5（买多少用多少的核心语义）
 	for i in 5:
 		main.guns.try_fire()
 		main.guns.fire_cd = 0.0   # 绕射速间隔：账目回归不考手感
-	check("实打 5 发余弹 25", main.guns.ammo == 25,
+	check("实打 5 发余弹 15", main.guns.ammo == 15,
 		"ammo=%d" % main.guns.ammo)
 	main.guns.start_reload()
 	for i in 140:
 		main.guns.update(0.016)
-	check("换弹后备弹精确 -5", main.guns.ammo == 30 and main.guns.reserve == 125,
-		"ammo=%d reserve=%d（130-5=125）" % [main.guns.ammo, main.guns.reserve])
+	check("换弹后备弹精确 -5", main.guns.ammo == 20 and main.guns.reserve == 135,
+		"ammo=%d reserve=%d（140-5=135）" % [main.guns.ammo, main.guns.reserve])
 
 	# 7. 搜刮：站在容器上按住 F 1.8s 入包
 	var spot: Dictionary = main.world.container_spots[0]
@@ -1339,7 +1339,7 @@ func _run() -> void:
 	check("撤离结算 WIN", main.hud.result_visible and main.stash.stats["extracts"] == 1)
 	check("战利品入库", main.stash.items.size() >= 1 and main.loot.backpack.is_empty())
 	check("撤离回收备弹入 stash（=局末 reserve）",
-		main.stash.ammo_of("rifle") == 125 and main.stash.ammo_of("pistol") == 60
+		main.stash.ammo_of("rifle") == 135 and main.stash.ammo_of("pistol") == 60
 			and main.stash.ammo_of("rifle") == main.guns.reserve,
 		"rifle=%d pistol=%d guns.reserve=%d" % [main.stash.ammo_of("rifle"),
 			main.stash.ammo_of("pistol"), main.guns.reserve])
@@ -1626,8 +1626,8 @@ func _run() -> void:
 	main.guns.start_reload()
 	for i in 140:
 		main.guns.update(0.016)
-	check("靶场换弹照常（练习弹补匣）", main.guns.ammo == 30
-			and main.guns.reserve == main.RANGE_RESERVE - 30,
+	check("靶场换弹照常（练习弹补匣）", main.guns.ammo == 20
+			and main.guns.reserve == main.RANGE_RESERVE - 20,
 		"ammo=%d reserve=%d" % [main.guns.ammo, main.guns.reserve])
 	for i in 7:
 		main.guns.try_fire()
@@ -2703,8 +2703,8 @@ func _run() -> void:
 	# 28. 高模顶点红线：旧五枪（pistol/smg/rifle/shotgun/sniper，原
 	#     _build_gun_visual 内联 BoxMesh 分支高模重建）逐把枪身根总顶点
 	#     ≥ 8× 低模基线（走 _old5_build 分发入口，只数枪身、不含
-	#     _finish_gun 镜体件——口径同 #26/#27；弹匣走 hd_guns 缺省
-	#     动画匣契约，无 mag_of 覆盖，故无独立命名弹匣断言）
+	#     _finish_gun 镜体件——口径同 #26/#27；各枪静置匣契约在
+	#     _old5_mag_of（动画匣一律隐），rifle 的 mag_m7 节点断言在 28e）
 	for gid in ["pistol", "smg", "rifle", "shotgun", "fs12", "awm", "sniper"]:
 		var o5_root: Node3D = HDGuns._old5_build(gid)
 		var o5_verts: int = GUN_LIB.count_vertices(o5_root)
@@ -2806,6 +2806,45 @@ func _run() -> void:
 			and is_equal_approx(float(awm_def.get("builtin_scope", {}).get("zoom", 0.0)), 8.0))
 	check("AWM .338 Lapua Magnum CALIBER 铭牌",
 		Guns.caliber_of("awm") == ".338 Lapua Magnum")
+
+	# 28e. M7 重做专项（2026-12-07：XM7/SIG MCX SPEAR 系三角洲造型整枪重做，
+	#      id=rifle 存档兼容不动——购买/装配链零改动，这里锁重做契约）：
+	#      ① BL_GUNS 的 rifle GLB 条目已摘除（rifle 恒走 _old5_rifle 程序化
+	#        三角洲整枪，与 HD_NO_BL 开关无关——shotgun 摘除同款断言）
+	#      ② 简介射速「649发每分」与 cd 换算一致 ±1%（60/0.0924=649.4，
+	#        三角洲面板双源：orzice 649 + 全面战场间隔 92.6ms≈648）
+	#      ③ 初速 mv=630（三角洲裸枪面板口径 orzice——原 840 自造值复核改）
+	#      ④ 20 发短粗直匣（三角洲裸枪默认+特征3★；mag_m7 命名节点建模、
+	#        动画匣隐 show=false——「匣形由枪身件表达」先例）
+	#      ⑤ 左壁白铭文真字 Label3D 在枪身裸树（_old5_rifle ⑦，features
+	#        特征13「机匣侧面留白印白色铭文区」；img_01 主参考）
+	var m7_def: Dictionary = Guns.gun_by_id("rifle")
+	check("M7 重做：BL_GUNS rifle GLB 条目已摘除（程序化路径恒走）",
+		not HDGuns.BL_GUNS.has("rifle"))
+	check("M7 简介射速 649发每分与 cd 换算一致（60/0.0924=649.4 ±1%）",
+		str(m7_def["desc"]).contains("649发每分")
+			and absf(60.0 / float(m7_def["cd"]) - 649.0) / 649.0 <= 0.01,
+		"cd=%s rpm=%.1f" % [str(m7_def["cd"]), 60.0 / float(m7_def["cd"])])
+	check("M7 初速 mv=630（三角洲裸枪面板口径）",
+		is_equal_approx(float(m7_def.get("mv", 0.0)), 630.0),
+		"mv=%s" % str(m7_def.get("mv")))
+	check("M7 弹匣 20 发（三角洲裸枪默认·特征3★短粗直匣）",
+		int(m7_def["mag"]) == 20)
+	var m7_build: Node3D = HDGuns._old5_build("rifle")
+	var m7_mag: Node = m7_build.find_child("mag_m7", true, false)
+	check("M7 短直匣 mag_m7 命名节点建模+动画匣隐",
+		m7_mag != null
+			and not bool(HDGuns._old5_mag_of("rifle").get("show", true)))
+	m7_build.free()
+	var m7_root: Node3D = HDGuns._old5_rifle()
+	var m7_labels: Array = m7_root.find_children("*", "Label3D", true, false)
+	var m7_mark := false
+	for lb_m7 in m7_labels:
+		if (lb_m7 as Label3D).text == "M7":
+			m7_mark = true
+	check("M7 左壁白铭文真字 Label3D 在枪身裸树（features 特征13）",
+		m7_mark, "labels=%d" % m7_labels.size())
+	m7_root.free()
 
 	# 29. 高模顶点红线：冲锋枪册六枪（mp5/p90/uzi/vector/mp7/qcq171，
 	#     HDGunLib 高模重建）逐把枪身根总顶点 ≥ 8× 低模基线（走 _smg_build
@@ -4793,7 +4832,8 @@ func _run() -> void:
 	main._route_key(KEY_6)
 	for i in 100:
 		main._step_use(1.0 / 60.0)
-	check("弹药盒 +2 匣备弹", main.guns.reserve == res0 + 60, "reserve %d→%d" % [res0, main.guns.reserve])
+	check("弹药盒 +2 匣备弹", main.guns.reserve == res0 + 2 * int(Guns.gun_by_id("rifle")["mag"]),
+		"reserve %d→%d（2×弹容 %d）" % [res0, main.guns.reserve, int(Guns.gun_by_id("rifle")["mag"])])
 	main.player.health = 50.0
 	main._route_key(KEY_4)
 	for i in 600:

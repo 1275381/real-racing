@@ -586,7 +586,7 @@ func _initialize() -> void:
 	#      左下面板组带战利品入库态（「打开交易行面板停左下角」）→ 换一把主
 	#      武器后干员手持变化对比（同机位，枪形随 loadout 重建）。
 	#      摆拍改动（loadout/仓库件）拍完即还原——后续靶场段按 guns.enter(
-	#      stash.loadout) 进场，配置被摆拍顶掉会把「两发后余弹 28」跑成别的枪
+	#      stash.loadout) 进场，配置被摆拍顶掉会把「两发后余弹 18」跑成别的枪
 	var lo0: Dictionary = main.stash.loadout.duplicate()
 	var items0: int = main.stash.items.size()
 	await frames(8)
@@ -933,7 +933,7 @@ func _initialize() -> void:
 
 	# 摆拍局不是真实对局：先置「已结算」再转靶场——2026-10 起局内转靶场 = 放弃
 	# 行动视同阵亡（丢主副武器），不置位会把 rifle 丢掉、主槽退成侦察手枪
-	# （下文「两发后余弹 28」读到手枪 12 发匣 → ammo=10 的根因）
+	# （下文「两发后余弹 18」读到手枪 12 发匣 → ammo=10 的根因）
 	main._raid_live = false
 	main._enter_range()
 	await frames(40)
@@ -1575,8 +1575,9 @@ func _initialize() -> void:
 		main.set_process(true)
 		main.hud.visible = true
 	main.stash.equip_skin("mk4", "none")   # 拍完卸皮还原
-	# 出发配置还原 rifle（本段改过 loadout=mk4——下文「两发后余弹 28」按
-	# rifle 30 发匣读数，配置被顶掉会读成别的枪，见段头 587 行警示）
+	# 出发配置还原 rifle（本段改过 loadout=mk4——下文「两发后余弹 18」按
+	# rifle 20 发匣读数〔2026-12-07 M7 重做 30→20 考证同步〕，配置被顶掉
+	# 会读成别的枪，见段头 587 行警示）
 	main.stash.loadout = {"primary": "rifle", "secondary": "pistol"}
 	main._enter_range()
 	await frames(10)
@@ -1638,7 +1639,7 @@ func _initialize() -> void:
 	main.guns.try_fire()
 	await wait_until(func(): return main.guns.fire_cd <= 0.0)   # 等射速间隔
 	main.guns.try_fire()
-	check("两发后余弹 28", main.guns.ammo == 28, "ammo=%d" % main.guns.ammo)
+	check("两发后余弹 18", main.guns.ammo == 18, "ammo=%d" % main.guns.ammo)
 	Input.action_press("hd_reload")
 	await frames(2)
 	Input.action_release("hd_reload")
