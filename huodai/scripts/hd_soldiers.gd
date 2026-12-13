@@ -1036,34 +1036,26 @@ func _write_pose(i: int) -> void:
 		return
 	var pv: Vector3 = _player.pos if _player != null else Vector3(999, 0, 999)
 	var far: bool = (s["pos"] as Vector3).distance_to(pv) > LOD_HIDE_DIST
-	node.visible = not far
-	# 远兵停蒙皮：visible=false 的网格 skeleton 绑定仍每帧更新蒙皮（实测
-	# 31 兵 spawn 8.7 帧 → 断链 53 帧的主瓶颈——Godot 隐藏节点不豁免蒙皮）。
-	# 远兵：停动画 + 记住原 skeleton 路径断链；回近：重链 + 按状态重播动画
-	if far:
-		if b.get("lod_on", true):
-			b["lod_on"] = false
-			node.position = s["pos"]
-			var apf: AnimationPlayer = b["ap"]
-			if apf != null:
-				apf.stop()
-			if not b.has("skel_paths"):
-				var paths: Array = []
-				for mi_v in node.find_children("*", "MeshInstance3D", true, false):
-					var m3 := mi_v as MeshInstance3D
-					if m3.skeleton != NodePath() and m3.mesh is ArrayMesh:
-						paths.append([m3, m3.skeleton])
-				b["skel_paths"] = paths
-			for pair in b["skel_paths"]:
-				(pair[0] as MeshInstance3D).skeleton = NodePath()
-		return   # 远兵：只留逻辑（AI/命中/曳光照跑），姿态停更省 CPU
-	if not b.get("lod_on", false):
-		b["lod_on"] = true
-		b["anim"] = ""   # 强制重播（stop 过了，play 需重触发）
-		if b.has("skel_paths"):
-			for pair in b["skel_paths"]:
-				(pair[0] as MeshInstance3D).skeleton = pair[1]
+	# Tier2 LOD（2026-12-13 用户定案「40m 外看不见人」）：远兵不再隐藏——
+	# 保持可见 + 动画 speed_scale=0 冻结姿态（骨架不脏=零蒙皮重算；十月
+	# 热点是「隐藏节点仍每帧更新蒙皮」，断链+隐藏是当时的保命刀，代价是
+	# 玩家 40m 外视野全空）。stop() 会回 T 首帧故用 speed_scale=0。
+	# 阵亡远兵不冻结：death 一次性动画放完自然定格（远看尸体躺平正确）。
+	# 近兵 speed_scale 恢复 1.0（姿态从冻结点继续，无重播跳变）。
+	# 实测（fps_lod.gd 满兵开局 42 兵）：改前 67.3 → 改后见本轮提交记录
+	node.visible = true
 	node.position = s["pos"]
+	node.rotation = Vector3(0, float(s["yaw"]), 0)
+	var ap0: AnimationPlayer = b["ap"]
+	if ap0 == null:   # 胶囊人替身：阵亡放倒
+		node.rotation.x = PI * 0.5 if s["dead"] else 0.0
+		return
+	if far and not s["dead"]:
+		if ap0.speed_scale != 0.0:
+			ap0.speed_scale = 0.0
+		return
+	if ap0.speed_scale != 1.0:
+		ap0.speed_scale = 1.0
 	node.rotation = Vector3(0, float(s["yaw"]), 0)
 	var want := "idle"
 	if s["dead"]:
