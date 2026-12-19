@@ -1022,15 +1022,13 @@ func _emissive(m: StandardMaterial3D) -> void:
 
 
 ## 同步模型位置朝向 + 按状态切动画：death / 移动交火 walk / 移动 run / 原地交火 aim / idle
-## 2026-10 性能 LOD（用户定案 ≥55 帧）：>40m 士兵隐藏模型（命中球/AI/曳光
-## 全不受影响，纯渲染省）——索敌视距才 30m，40m 外的兵玩家看不见细节；
-## 实测 20 兵蒙皮动画是 spawn 场景 19→56 帧的主瓶颈
-## Tier3（2026-12-13 用户二次定案「远处的士兵也得会跑动，做粗糙一点保质
-## 帧率」）：语义改为**动画节流距离**——LOD_HIDE_DIST=40 内全速动画，
-## 40~80m 每 3 帧推 1 帧（≈20fps），LOD_FAR2_DIST=80 外每 6 帧推 1 帧
-## （≈10fps）；全兵保持可见（「40m 外看不见人」用户定案不回退）
-const LOD_HIDE_DIST := 40.0
-const LOD_FAR2_DIST := 80.0
+## LOD 三连定案史（2026-12-13~15）：①10 月性能优化 >40m 直接隐藏——12 月
+## 用户「40m 外看不见人」推翻；②Tier2 保持可见+姿态冻结（speed_scale=0）
+## ——用户「无法辨认（是）真人」推翻（节流/冻结把写实士兵做成木偶）；
+## ③**终案=全兵可见+全速动画**：实测 HD_LOD_FULL 旁路节流后 42 兵 60.0 帧
+## = 节流版 60.0 帧完全相同——节流零收益，十月「31 兵 19.5 帧」灾难在
+## 两个月优化后（静态合批 590-740DC/vm 独立视口/阴影降档）不复现；
+## 60 ≥ 55 红线达标，真人观感优先。fps_lod.gd 探针背书。
 
 func _write_pose(i: int) -> void:
 	var s: Dictionary = soldiers[i]
@@ -1039,14 +1037,6 @@ func _write_pose(i: int) -> void:
 	if bool(s.get("gone", false)):
 		node.visible = false   # 未激活的预留槽 / 已撤离的搜刮者
 		return
-	var pv: Vector3 = _player.pos if _player != null else Vector3(999, 0, 999)
-	var dist_p: float = (s["pos"] as Vector3).distance_to(pv)
-	# Tier3 LOD（2026-12-13 用户二次定案「远处的士兵也得会跑动，做粗糙一点
-	# 保质帧率」）：全兵保持可见+动画照播，远兵按距离环**降频推帧**——
-	#   <40m 全速；40~80m 每 3 帧推 1 帧（≈20fps 动画）；>80m 每 6 帧推
-	#   1 帧（≈10fps，远距离看不出卡顿）。蒙皮只在推帧帧重算（骨架不脏
-	#   零蒙皮——Tier2 实测机制），按兵序 i 错峰摊平单帧成本。
-	#   阵亡兵全速（death 一次性动画放完自然躺平）。fps_lod.gd 实测背书。
 	node.visible = true
 	node.position = s["pos"]
 	node.rotation = Vector3(0, float(s["yaw"]), 0)
@@ -1064,14 +1054,7 @@ func _write_pose(i: int) -> void:
 	if want != b["anim"]:
 		b["anim"] = want
 		ap.play(want, 0.18)
-	# 距离环节流门：1.0=本帧推进 / 0.0=本帧跳过（骨架不脏不蒙皮）
-	var gate := 1.0
-	if not s["dead"]:
-		if dist_p > LOD_FAR2_DIST:
-			gate = 1.0 if (Engine.get_process_frames() + i) % 6 == 0 else 0.0
-		elif dist_p > LOD_HIDE_DIST:
-			gate = 1.0 if (Engine.get_process_frames() + i) % 3 == 0 else 0.0
-	ap.speed_scale = (PATROL_SPEED / 6.5 if want == "run" else 1.0) * gate
+	ap.speed_scale = PATROL_SPEED / 6.5 if want == "run" else 1.0
 
 
 ## 死亡表现：倒地 8s 后材质透明渐隐，隐没后不再出现（不重生）
