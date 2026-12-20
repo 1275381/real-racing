@@ -322,6 +322,50 @@ func _run() -> void:
 	check("交易行⑦区医疗物资购买钮可见", med_txt.contains("医疗包")
 		and med_txt.contains("止痛药") and med_txt.contains("护甲板"),
 		med_txt.substr(0, 60))
+	# 交易行布局不超格（2026-12-21 用户「会超格看不见最右边」——右栏最小宽曾被
+	# ⑥/⑦ 按钮行的长文案撑到 914px，整列被推出 1440 窗口右缘 ~120px：价格截断、
+	# 「购买」钮和右栏滚动条全在窗外；此 bug 自 10 月起回归零覆盖）：满配夹具
+	# （拥有全部专属配件枪，⑤区满行）下，交易行页内所有可见控件都落在窗口内、
+	# 按钮文字不被裁
+	var own_bak: Array = main.stash.guns_owned.duplicate()
+	for gid_l in ["m14", "mk4", "sr25", "sniper", "ash12"]:
+		if not main.stash.guns_owned.has(gid_l):
+			main.stash.guns_owned.append(gid_l)
+	main.lobby._refresh_all()
+	# 无头模式根窗口只有 64×64，容器排版失真（右对齐元素落负坐标，411 个假超窗）
+	# ——按设计尺寸 1440×810 排一遍再量，量完还原
+	var lay_vp: Viewport = main.lobby.get_viewport()
+	var lay_sz: Vector2i = lay_vp.size
+	lay_vp.size = Vector2i(1440, 810)
+	await frames(4)   # 等 size_changed → _apply_ui_scale → Container 排版
+	var lay_w: float = lay_vp.get_visible_rect().size.x
+	var lay_over := 0
+	var lay_clip := 0
+	var ui_lay: Array = [main.lobby._pages[2]]
+	while not ui_lay.is_empty():
+		var n_lay: Node = ui_lay.pop_back()
+		if n_lay is Control and (n_lay as Control).is_visible_in_tree():
+			var c_lay: Control = n_lay
+			var r_lay: Rect2 = c_lay.get_global_rect()
+			if r_lay.end.x > lay_w + 1.0 or r_lay.position.x < -1.0:
+				lay_over += 1
+			if n_lay is Button:
+				var b_lay: Button = n_lay
+				if b_lay.text != "":
+					var tw_lay: float = b_lay.get_theme_font("font").get_string_size(
+							b_lay.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+							b_lay.get_theme_font_size("font_size")).x
+					if tw_lay > b_lay.size.x \
+							- b_lay.get_theme_stylebox("normal").get_minimum_size().x + 0.5:
+						lay_clip += 1
+		for c_l2 in n_lay.get_children():
+			ui_lay.push_back(c_l2)
+	check("交易行页面不超窗（可见控件全在 1440 设计宽内）", lay_over == 0,
+		"超窗控件 %d 个" % lay_over)
+	check("交易行按钮文字不被裁", lay_clip == 0, "被裁按钮 %d 个" % lay_clip)
+	lay_vp.size = lay_sz
+	main.stash.guns_owned.assign(own_bak)   # 夹具复位
+	main.lobby._refresh_all()
 	for i_cs in range(main.loot.backpack.size() - 1, -1, -1):   # 夹具复位：取出注入件
 		if str((main.loot.backpack[i_cs] as Dictionary).get("use", "")) != "":
 			main.loot.backpack.remove_at(i_cs)

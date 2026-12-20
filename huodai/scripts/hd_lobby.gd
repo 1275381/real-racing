@@ -1978,13 +1978,24 @@ func _render_market(pg: VBoxContainer) -> void:
 			mhb.add_child(_mk_market_buy_btn(0, i))
 		grid.add_child(mrow)
 
-	# 右列：② 瞄具区 + ③ 极致备弹区 + ⑤ 专属配件 + ⑥ 投掷物/钥匙卡——包滚动容器
-	# （2026-11 合理性检查：右列新档就要 829 px、全拥有 1069 px，超出 1440×810 的
-	# 可用高度，把 ④ 仓库条、提示行和底栏「G 靶场」一起挤出屏幕）
+	# 右列：② 瞄具区 + ③ 极致备弹区 + ⑥ 投掷物/钥匙卡 + ⑦ 医疗物资 + ⑤ 专属配件
+	# ——包滚动容器（2026-11 合理性检查：右列新档就要 829 px、全拥有 1069 px，超出
+	# 1440×810 的可用高度，把 ④ 仓库条、提示行和底栏「G 靶场」一起挤出屏幕）。
+	# 区序（2026-12-21）：每局都要买的消耗品 ⑥⑦ 排在 ⑤ 之前——右栏可视高只有
+	# 573px，③ 以下全在视窗外，原先沉在最底的 ⑥⑦ 要滚 ~390px 才见（用户「没有
+	# 看到改动」）；⑤ 是买一次就不再看的专属配件，挪到最后
 	var rscroll := ScrollContainer.new()
 	rscroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rscroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	rscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	# 右栏保底宽 560 + 高拉伸比（2026-12-21 用户「会超格看不见最右边」）：此前右栏
+	# 最小宽被 ⑥/⑦ 按钮行的长文案撑到 914px，加左栏最小 572 超出 1440 设计宽——
+	# 整列被推出窗口右缘 ~120px：价格截断、「购买」钮和右栏滚动条都在窗外（右栏
+	# 底下的 ⑥⑦ 因此「看不见」）。按钮行改 clip_text 不再撑宽后：保底 560 保证
+	# 16:10 屏全屏（设计宽只有 ~1247：扣边距 56、左栏 572、列距 20 后还装得下）
+	# 也不溢出；拉伸比 1.8（左栏 1.35）让富余宽度优先给右栏（1440 下 ≈722px）
+	rscroll.custom_minimum_size = Vector2(560, 0)
+	rscroll.size_flags_stretch_ratio = 1.8
 	cols.add_child(rscroll)
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2192,6 +2203,113 @@ func _render_market(pg: VBoxContainer) -> void:
 				"已装" if on_now else "已卸"]))
 	rrow.add_child(rbtn)
 
+	# 起始护甲行（2026-10-29 护甲机制）：1-3 级 ₵600/1000/1600 递进购买
+	# （买高档自动替换低档），开局自动穿满耐久；4-6 级只局内出
+	var amarow := HBoxContainer.new()
+	amarow.add_theme_constant_override("separation", 6)   # 旧版误写成 arow（改到购弹行上）
+	amarow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	av.add_child(amarow)
+	var anames := {1: "一级甲", 2: "二级甲", 3: "三级甲"}
+	var aprices := {1: 600, 2: 1000, 3: 1600}
+	for alv in [1, 2, 3]:
+		var owned_lv: bool = _stash.armor_buy_lv >= int(alv)
+		var ab := _mk_btn("%s ₵%s%s" % [str(anames[alv]), _fmt(int(aprices[alv])),
+				("·自带" if owned_lv else "")], 12)
+		_style_btn(ab, false, COL_OK if owned_lv else COL_ACCENT, 8)
+		ab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ab.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var alv0 := int(alv)
+		ab.pressed.connect(func():
+			if _stash.buy_start_armor(alv0):
+				show_hint("已购%s —— 开局自动穿着（满耐久）" % str(anames[alv0]))
+			else:
+				show_hint("买不了：%s（已拥有同级或更高级 / 现金不足 ₵%s）" % [
+						str(anames[alv0]), _fmt(int(aprices[alv0]))]))
+		amarow.add_child(ab)
+	# ⑥ 投掷物 · 钥匙卡区（2026-10-25 用户报告「钥匙卡没出现在交易行」——原埋在
+	# ③ 补弹面板底部 12px 小钮里不可发现；独立成区 + 字号放大 13，鼠标购买、
+	# 不占 ←/→ 导航域（MARKET_SECS 仍 5，键盘导航零变化）
+	# 2026-12-21 上移到 ⑤ 之前（每局都买的消耗品靠前，见右列头注释）
+	right.add_child(_mk_sec_title(5, "⑥ 投掷物 · 钥匙卡（鼠标购买 · 局内 7/8/9 投掷）"))
+	# 投掷物三钮（阶段 D）：鼠标点击购件（库存制，满员/没钱提示走 show_hint）
+	var trow2 := HBoxContainer.new()
+	trow2.add_theme_constant_override("separation", 6)
+	trow2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right.add_child(trow2)
+	for tk in ["frag", "smoke", "flash"]:
+		var td: Dictionary = HDData.THROWABLES[tk]
+		# 文案精简 + clip_text（2026-12-21 右栏超格修复）：按钮不再用文案撑宽右栏
+		# （局内键位移到标题与 tooltip）
+		var tb := _mk_btn("%s ₵%s · %d/%d" % [str(td["name"]), _fmt(_to_int(td["price"])),
+				_stash.throwables_of(tk), _to_int(td["max"])], 13)
+		tb.clip_text = true
+		tb.tooltip_text = "局内按 %s 投掷" % OS.get_keycode_string(int(HDData.THROW_KEYS[tk]))
+		_style_btn(tb, false, COL_OK if _stash.throwables_of(tk) > 0 else _dim(0.5), 8)
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var kind0 := str(tk)
+		tb.pressed.connect(func():
+			if _stash.buy_throwable(kind0):
+				show_hint("已购 %s ×1 —— 局内按 %s 投掷" % [str(HDData.THROWABLES[kind0]["name"]),
+						OS.get_keycode_string(int(HDData.THROW_KEYS[kind0]))])   # 旧版 str(KEY_7) 是数字 55，显示「局内按 55」
+			else:
+				var td2: Dictionary = HDData.THROWABLES[kind0]
+				show_hint("买不了：%s（满 %d 件或现金不足 ₵%s）" % [str(td2["name"]),
+						_to_int(td2["max"]), _fmt(_to_int(td2["price"]))]))
+		trow2.add_child(tb)
+	# 钥匙卡三钮（2026-10-24 用户定案「钥匙卡需要购买」）：买入入库存，
+	# 开局自动放进背包（带入即风险）；门边提示同步指路
+	var krow := HBoxContainer.new()
+	krow.add_theme_constant_override("separation", 6)
+	krow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right.add_child(krow)
+	for ld in HDData.LOCKS:
+		var lid := str(ld["id"])
+		var kb := _mk_btn("%s ₵%s · %d/%d" % [str(ld["key"]), _fmt(HDData.KEY_PRICE),
+				_stash.keycards_of(lid), HDData.KEY_STOCK_MAX], 13)
+		kb.clip_text = true   # 2026-12-21 右栏超格修复：不用文案撑宽右栏
+		kb.tooltip_text = "库存/上限 —— 下局出发自动携带"
+		_style_btn(kb, false, COL_ACCENT if _stash.keycards_of(lid) > 0 else _dim(0.5), 8)
+		kb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		kb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		kb.pressed.connect(func():
+			if _stash.buy_keycard(lid):
+				show_hint("已购 %s —— 下局出发自动携带" % str(ld["key"]))
+			else:
+				show_hint("买不了：%s（每种最多 %d 把或现金不足 ₵%s）" % [str(ld["key"]),
+						HDData.KEY_STOCK_MAX, _fmt(HDData.KEY_PRICE)]))
+		krow.add_child(kb)
+	# ⑦ 医疗物资区（2026-12-20 用户「为什么不能在交易行买血包，还有止痛之类的」
+	#    ——消耗品此前只能局内搜刮）：四钮鼠标购买（库存制，开局注入背包
+	#    带入即风险——钥匙卡同通道）；不占 ←/→ 键盘导航域（⑥ 同款，
+	#    MARKET_SECS 不变，键盘导航零变化）
+	right.add_child(_mk_sec_title(5, "⑦ 医疗物资（开局自动携带 · 局内按 3/4/5/6 使用 · 带入即风险）"))
+	var mrow := HBoxContainer.new()
+	mrow.add_theme_constant_override("separation", 6)
+	mrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right.add_child(mrow)
+	for kd in HDData.USE_KEYS:
+		var cd: Dictionary = HDData.CONSUMABLES[str(kd)]
+		var cprice: int = int(HDData.CONSUMABLE_BUY[str(kd)])
+		var ckey: int = 3 + int(HDData.USE_KEYS.find(str(kd)))   # 局内使用键 3/4/5/6
+		# 文案精简 + clip_text（2026-12-21 右栏超格修复）：四钮一行，不用文案撑宽
+		var mb := _mk_btn("%s ₵%s · %d/%d" % [str(cd["name"]), _fmt(cprice),
+				_stash.consumables_of(str(kd)), HDData.CONSUMABLE_STOCK_MAX], 13)
+		mb.clip_text = true
+		mb.tooltip_text = "库存/上限 · 局内按 %d 使用 · 下局出发自动携带" % ckey
+		_style_btn(mb, false, COL_OK if _stash.consumables_of(str(kd)) > 0 else _dim(0.5), 8)
+		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var kd0 := str(kd)
+		mb.pressed.connect(func():
+			if _stash.buy_consumable(kd0):
+				show_hint("已购 %s ×1 —— 下局出发自动携带（局内按 %d 使用）" %
+						[str(HDData.CONSUMABLES[kd0]["name"]),
+						3 + int(HDData.USE_KEYS.find(kd0))])
+			else:
+				show_hint("买不了：%s（满 %d 件或现金不足 ₵%s）" % [str(HDData.CONSUMABLES[kd0]["name"]),
+						HDData.CONSUMABLE_STOCK_MAX, _fmt(int(HDData.CONSUMABLE_BUY[kd0]))]))
+		mrow.add_child(mb)
 	# ⑤ 专属配件区（2026-10 M14 护木/扩容匣；2026-10-25 MK4 全自动枪管并入；
 	# 2026-10-29 骨架狙击枪托 sniper 组并入）：按枪分组渲染（拥有该枪才显示
 	# 购买意义）；行式布局同②瞄具区：已购置灰/未购「购买」
@@ -2244,108 +2362,12 @@ func _render_market(pg: VBoxContainer) -> void:
 				right.add_child(m5row)
 				mod_row_i += 1
 
-	# ⑥ 投掷物 · 钥匙卡区（2026-10-25 用户报告「钥匙卡没出现在交易行」——原埋在
-	# ③ 补弹面板底部 12px 小钮里不可发现；独立成区 + 字号放大 13，鼠标购买、
-	# 不占 ←/→ 导航域（MARKET_SECS 仍 5，键盘导航零变化）
-	right.add_child(_mk_sec_title(5, "⑥ 投掷物 · 钥匙卡（鼠标购买 · 局内 7/8/9 投掷）"))
-	# 投掷物三钮（阶段 D）：鼠标点击购件（库存制，满员/没钱提示走 show_hint）
-	var trow2 := HBoxContainer.new()
-	trow2.add_theme_constant_override("separation", 6)
-	trow2.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	right.add_child(trow2)
-	for tk in ["frag", "smoke", "flash"]:
-		var td: Dictionary = HDData.THROWABLES[tk]
-		var tb := _mk_btn("%s ₵%s · %d/%d（局内 %s）" % [str(td["name"]), _fmt(_to_int(td["price"])),
-				_stash.throwables_of(tk), _to_int(td["max"]),
-				OS.get_keycode_string(int(HDData.THROW_KEYS[tk]))], 13)
-		_style_btn(tb, false, COL_OK if _stash.throwables_of(tk) > 0 else _dim(0.5), 8)
-		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		var kind0 := str(tk)
-		tb.pressed.connect(func():
-			if _stash.buy_throwable(kind0):
-				show_hint("已购 %s ×1 —— 局内按 %s 投掷" % [str(HDData.THROWABLES[kind0]["name"]),
-						OS.get_keycode_string(int(HDData.THROW_KEYS[kind0]))])   # 旧版 str(KEY_7) 是数字 55，显示「局内按 55」
-			else:
-				var td2: Dictionary = HDData.THROWABLES[kind0]
-				show_hint("买不了：%s（满 %d 件或现金不足 ₵%s）" % [str(td2["name"]),
-						_to_int(td2["max"]), _fmt(_to_int(td2["price"]))]))
-		trow2.add_child(tb)
-	# 钥匙卡三钮（2026-10-24 用户定案「钥匙卡需要购买」）：买入入库存，
-	# 开局自动放进背包（带入即风险）；门边提示同步指路
-	var krow := HBoxContainer.new()
-	krow.add_theme_constant_override("separation", 6)
-	krow.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	right.add_child(krow)
-	for ld in HDData.LOCKS:
-		var lid := str(ld["id"])
-		var kb := _mk_btn("%s ₵%s · 持 %d/%d" % [str(ld["key"]), _fmt(HDData.KEY_PRICE),
-				_stash.keycards_of(lid), HDData.KEY_STOCK_MAX], 13)
-		_style_btn(kb, false, COL_ACCENT if _stash.keycards_of(lid) > 0 else _dim(0.5), 8)
-		kb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		kb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		kb.pressed.connect(func():
-			if _stash.buy_keycard(lid):
-				show_hint("已购 %s —— 下局出发自动携带" % str(ld["key"]))
-			else:
-				show_hint("买不了：%s（每种最多 %d 把或现金不足 ₵%s）" % [str(ld["key"]),
-						HDData.KEY_STOCK_MAX, _fmt(HDData.KEY_PRICE)]))
-		krow.add_child(kb)
-	# 起始护甲行（2026-10-29 护甲机制）：1-3 级 ₵600/1000/1600 递进购买
-	# （买高档自动替换低档），开局自动穿满耐久；4-6 级只局内出
-	var amarow := HBoxContainer.new()
-	amarow.add_theme_constant_override("separation", 6)   # 旧版误写成 arow（改到购弹行上）
-	amarow.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	av.add_child(amarow)
-	var anames := {1: "一级甲", 2: "二级甲", 3: "三级甲"}
-	var aprices := {1: 600, 2: 1000, 3: 1600}
-	for alv in [1, 2, 3]:
-		var owned_lv: bool = _stash.armor_buy_lv >= int(alv)
-		var ab := _mk_btn("%s ₵%s%s" % [str(anames[alv]), _fmt(int(aprices[alv])),
-				("·自带" if owned_lv else "")], 12)
-		_style_btn(ab, false, COL_OK if owned_lv else COL_ACCENT, 8)
-		ab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		ab.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		var alv0 := int(alv)
-		ab.pressed.connect(func():
-			if _stash.buy_start_armor(alv0):
-				show_hint("已购%s —— 开局自动穿着（满耐久）" % str(anames[alv0]))
-			else:
-				show_hint("买不了：%s（已拥有同级或更高级 / 现金不足 ₵%s）" % [
-						str(anames[alv0]), _fmt(int(aprices[alv0]))]))
-		amarow.add_child(ab)
-	# ⑦ 医疗物资区（2026-12-20 用户「为什么不能在交易行买血包，还有止痛之类的」
-	#    ——消耗品此前只能局内搜刮）：四钮鼠标购买（库存制，开局注入背包
-	#    带入即风险——钥匙卡同通道）；不占 ←/→ 键盘导航域（⑥ 同款，
-	#    MARKET_SECS 不变，键盘导航零变化）
-	right.add_child(_mk_sec_title(5, "⑦ 医疗物资（血包/止痛 · 开局自动携带 · 带入即风险）"))
-	var mrow := HBoxContainer.new()
-	mrow.add_theme_constant_override("separation", 6)
-	mrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	right.add_child(mrow)
-	for kd in HDData.USE_KEYS:
-		var cd: Dictionary = HDData.CONSUMABLES[str(kd)]
-		var cprice: int = int(HDData.CONSUMABLE_BUY[str(kd)])
-		var ckey: int = 3 + int(HDData.USE_KEYS.find(str(kd)))   # 局内使用键 3/4/5/6
-		var mb := _mk_btn("%s ₵%s · 持 %d/%d（局内 %d）" % [str(cd["name"]), _fmt(cprice),
-				_stash.consumables_of(str(kd)), HDData.CONSUMABLE_STOCK_MAX, ckey], 13)
-		_style_btn(mb, false, COL_OK if _stash.consumables_of(str(kd)) > 0 else _dim(0.5), 8)
-		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		mb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		var kd0 := str(kd)
-		mb.pressed.connect(func():
-			if _stash.buy_consumable(kd0):
-				show_hint("已购 %s ×1 —— 下局出发自动携带（局内按 %d 使用）" %
-						[str(HDData.CONSUMABLES[kd0]["name"]),
-						3 + int(HDData.USE_KEYS.find(kd0))])
-			else:
-				show_hint("买不了：%s（满 %d 件或现金不足 ₵%s）" % [str(HDData.CONSUMABLES[kd0]["name"]),
-						HDData.CONSUMABLE_STOCK_MAX, _fmt(int(HDData.CONSUMABLE_BUY[kd0]))]))
-		mrow.add_child(mb)
 	# ④ 仓库·战利品条（原仓库页并入，底部通栏）：变卖链路=④段回车+钮双入口，零丢失
 	_render_warehouse_strip(pg)
 
-	var hint := _mk_label("鼠标：点「购买」成交   键盘：←→ 跨段 · ↑↓ 段内选 · 回车 成交 · ③ 区 B 换挡 空格 购弹 · U 安全箱扩容",
+	# 右栏滚动提示（2026-12-21 用户「没有看到改动」——⑦区在右栏最底下，右栏可视
+	# 573px 装不下 959px 内容，且此前滚动条被超格挤出窗外，看不出还能往下滚）
+	var hint := _mk_label("鼠标：点「购买」成交   键盘：←→ 跨段 · ↑↓ 段内选 · 回车 成交 · ③ 区 B 换挡 空格 购弹 · U 安全箱扩容   ▼ 右栏可往下滚：⑥ 投掷物/钥匙卡 · ⑦ 医疗物资 · ⑤ 专属配件",
 			13, _dim(0.45))
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pg.add_child(hint)
