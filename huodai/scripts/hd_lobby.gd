@@ -2314,6 +2314,34 @@ func _render_market(pg: VBoxContainer) -> void:
 				show_hint("买不了：%s（已拥有同级或更高级 / 现金不足 ₵%s）" % [
 						str(anames[alv0]), _fmt(int(aprices[alv0]))]))
 		amarow.add_child(ab)
+	# ⑦ 医疗物资区（2026-12-20 用户「为什么不能在交易行买血包，还有止痛之类的」
+	#    ——消耗品此前只能局内搜刮）：四钮鼠标购买（库存制，开局注入背包
+	#    带入即风险——钥匙卡同通道）；不占 ←/→ 键盘导航域（⑥ 同款，
+	#    MARKET_SECS 不变，键盘导航零变化）
+	right.add_child(_mk_sec_title(5, "⑦ 医疗物资（血包/止痛 · 开局自动携带 · 带入即风险）"))
+	var mrow := HBoxContainer.new()
+	mrow.add_theme_constant_override("separation", 6)
+	mrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right.add_child(mrow)
+	for kd in HDData.USE_KEYS:
+		var cd: Dictionary = HDData.CONSUMABLES[str(kd)]
+		var cprice: int = int(HDData.CONSUMABLE_BUY[str(kd)])
+		var ckey: int = 3 + int(HDData.USE_KEYS.find(str(kd)))   # 局内使用键 3/4/5/6
+		var mb := _mk_btn("%s ₵%s · 持 %d/%d（局内 %d）" % [str(cd["name"]), _fmt(cprice),
+				_stash.consumables_of(str(kd)), HDData.CONSUMABLE_STOCK_MAX, ckey], 13)
+		_style_btn(mb, false, COL_OK if _stash.consumables_of(str(kd)) > 0 else _dim(0.5), 8)
+		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var kd0 := str(kd)
+		mb.pressed.connect(func():
+			if _stash.buy_consumable(kd0):
+				show_hint("已购 %s ×1 —— 下局出发自动携带（局内按 %d 使用）" %
+						[str(HDData.CONSUMABLES[kd0]["name"]),
+						3 + int(HDData.USE_KEYS.find(kd0))])
+			else:
+				show_hint("买不了：%s（满 %d 件或现金不足 ₵%s）" % [str(HDData.CONSUMABLES[kd0]["name"]),
+						HDData.CONSUMABLE_STOCK_MAX, _fmt(int(HDData.CONSUMABLE_BUY[kd0]))]))
+		mrow.add_child(mb)
 	# ④ 仓库·战利品条（原仓库页并入，底部通栏）：变卖链路=④段回车+钮双入口，零丢失
 	_render_warehouse_strip(pg)
 

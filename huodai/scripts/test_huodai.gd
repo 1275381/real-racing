@@ -276,6 +276,55 @@ func _run() -> void:
 	for i_kc in range(main.loot.backpack.size() - 1, -1, -1):   # 夹具复位：取出注入件
 		if str((main.loot.backpack[i_kc] as Dictionary).get("key", "")) != "":
 			main.loot.backpack.remove_at(i_kc)
+	# 医疗物资购买（2026-12-20 用户「为什么不能在交易行买血包/止痛」）：买入
+	# 入库存（每种上限 4）→ 开局注入背包（带入即风险——钥匙卡同通道）
+	main.stash.cash = 99999
+	var cs0: int = main.stash.cash
+	check("买医疗包×4（₵360/个）", main.stash.buy_consumable("medkit")
+		and main.stash.buy_consumable("medkit")
+		and main.stash.buy_consumable("medkit")
+		and main.stash.buy_consumable("medkit")
+		and main.stash.consumables_of("medkit") == 4
+		and main.stash.cash == cs0 - 1440)
+	main.stash.buy_consumable("medkit")
+	check("医疗物资上限拦截（第 5 个拒购）", main.stash.consumables_of("medkit") == 4
+		and main.stash.cash == cs0 - 1440)
+	main.stash.buy_consumable("pills")
+	check("止痛药买入（₵120）", main.stash.consumables_of("pills") == 1)
+	check("池外 kind 拒购", not main.stash.buy_consumable("armor4")
+		and main.stash.consumables_of("armor4") == 0)
+	main.loot.reset_all()          # 清包再注入（钥匙卡同款夹具）
+	main.stash.consumables = {"medkit": 4, "pills": 1}
+	main._inject_consumables()
+	var mk_in_bag := 0
+	var pl_in_bag := 0
+	for it_cs in main.loot.backpack:
+		if str((it_cs as Dictionary).get("use", "")) == "medkit":
+			mk_in_bag += 1
+		elif str((it_cs as Dictionary).get("use", "")) == "pills":
+			pl_in_bag += 1
+	check("开局注入：4 医疗包+1 止痛药自动入包且库存清零", mk_in_bag == 4
+		and pl_in_bag == 1 and main.stash.consumables_of("medkit") == 0
+		and main.stash.consumables_of("pills") == 0)
+	# ⑦区可见性回归（⑥区钥匙卡「埋在③区底部不可发现」同教训）：交易行页面
+	# 必须渲染出医疗物资购买钮
+	main.lobby.show_lobby()
+	main.lobby.set_tab(2)
+	main.lobby._refresh_all()
+	var med_txt := ""
+	var ui_med: Array = [main.lobby._pages[2]]
+	while not ui_med.is_empty():
+		var n_med: Node = ui_med.pop_back()
+		if n_med is Button:
+			med_txt += str((n_med as Button).text) + "|"
+		for c_med in n_med.get_children():
+			ui_med.push_back(c_med)
+	check("交易行⑦区医疗物资购买钮可见", med_txt.contains("医疗包")
+		and med_txt.contains("止痛药") and med_txt.contains("护甲板"),
+		med_txt.substr(0, 60))
+	for i_cs in range(main.loot.backpack.size() - 1, -1, -1):   # 夹具复位：取出注入件
+		if str((main.loot.backpack[i_cs] as Dictionary).get("use", "")) != "":
+			main.loot.backpack.remove_at(i_cs)
 	var dyn0 := 0
 	for c0 in main.loot._containers:
 		if bool(c0.get("dynamic", false)):

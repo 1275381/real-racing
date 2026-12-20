@@ -341,6 +341,7 @@ func _start_mission(loadout: Dictionary) -> void:
 		for drop in locks.roll_key_drops(randi(), world.container_spots):
 			loot._spawn_ground(drop["item"], drop["pos"])
 		_inject_keycards()
+	_inject_consumables()   # 医疗物资两图通用（钥匙卡仅 dam 锁房才有意义）
 	# 起始甲（③区购买档）满耐久上场；没买 = 无甲（level 0）。必须每局都设：
 	# 旧版只在买了时才设，局内穿上的五/六级甲会免费带进之后每一局
 	player.wear_armor(stash.armor_buy_lv)
@@ -438,6 +439,21 @@ func _inject_keycards() -> void:
 					"value": HDData.KEY_VALUE, "key": lid})
 	stash.keycards = {}
 	stash.save()
+
+
+## 已购医疗物资注入背包（2026-12-20 用户「交易行买血包/止痛」）：库存清零、
+## 带入即风险（阵亡随包丢——与局内拾取的医疗品同通道消耗）
+func _inject_consumables() -> void:
+	var cs_i := 0
+	for kind in HDData.USE_KEYS:
+		for k0 in stash.consumables_of(kind):
+			cs_i += 1
+			var c: Dictionary = HDData.make_consumable(kind)
+			c["uid"] = "%s_cs%d" % [str(c["uid"]), cs_i]
+			loot.backpack.append(c)
+	if not stash.consumables.is_empty():
+		stash.consumables = {}
+		stash.save()
 
 func _enter_range() -> void:
 	# 从实战转靶场（暂停菜单「2 重开靶场」）= 放弃行动，视同阵亡（装备与背包丢失）；

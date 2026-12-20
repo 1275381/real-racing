@@ -329,6 +329,11 @@ const CONSUMABLES := {
 	"armor6": {"name": "六级甲", "icon": "防具", "rarity": 6, "value": 12000, "use_t": 2.0},
 }
 const USE_KEYS := ["medkit", "pills", "plate", "ammo"]   # 键 3/4/5/6 依次对应
+## 交易行医疗物资（2026-12-20 用户「为什么不能在交易行买血包/止痛」）：
+## 购买价 ≈ 变卖价 2×；开局注入背包（带入即风险——钥匙卡同通道）；
+## 库存上限每种 4（烂大街的止痛药贵到 120 也别囤一箱）
+const CONSUMABLE_BUY := {"medkit": 360, "pills": 120, "plate": 520, "ammo": 180}
+const CONSUMABLE_STOCK_MAX := 4
 const MEDKIT_HEAL := 50.0          # 医疗包：读条 3 s 后回 50
 const PILLS_HEAL := 20.0           # 止痛药：8 s 内缓回 20
 const PILLS_TIME := 8.0

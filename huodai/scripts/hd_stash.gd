@@ -53,6 +53,9 @@ var throwables: Dictionary = {"frag": 0, "smoke": 0, "flash": 0}
 ## 钥匙卡库存（2026-10-24 用户定案「钥匙卡需要购买」）：lock_id → 件数；
 ## 开局自动注入背包（带入即风险——阵亡丢失，与局内拾取的钥匙同通道）
 var keycards: Dictionary = {}
+## 医疗物资库存（2026-12-20 用户「为什么不能在交易行买血包/止痛」）：
+## kind → 件数；开局自动注入背包（带入即风险——钥匙卡同通道）
+var consumables: Dictionary = {}
 ## 镜体增高架（2026-10-28）：gun_id → true（每枪开关；₵1200 一次买断通用），
 ## 装上后该枪红点/全息抬高 RISER_H（hd_guns._scope_visual riser 参数）
 var riser_fit: Dictionary = {}
@@ -102,6 +105,7 @@ func _serialize() -> Dictionary:
 		"ammo_kinds_owned": ammo_kinds_owned,
 		"throwables": throwables,
 		"keycards": keycards,
+		"consumables": consumables,
 		"riser_fit": riser_fit,
 		"armor_buy_lv": armor_buy_lv,
 		"risers_owned": risers_owned,
@@ -380,6 +384,7 @@ func _load() -> void:
 					skin_fit[fk] = fv
 	throwables = {"frag": 0, "smoke": 0, "flash": 0}
 	keycards = {}
+	consumables = {}
 	riser_fit = {}
 	armor_buy_lv = 0
 	risers_owned = false
@@ -395,6 +400,11 @@ func _load() -> void:
 	for kid in raw_kc.keys():
 		if lock_ids.has(str(kid)):
 			keycards[str(kid)] = clampi(_to_i(raw_kc[kid]), 0, HDData.KEY_STOCK_MAX)
+	# 医疗物资库存（老档无字段 = 全 0；kind 池外丢弃，上限同购买约束）
+	var raw_cs := _to_dict(d.get("consumables", null))
+	for ck in raw_cs.keys():
+		if HDData.CONSUMABLE_BUY.has(str(ck)):
+			consumables[str(ck)] = clampi(_to_i(raw_cs[ck]), 0, HDData.CONSUMABLE_STOCK_MAX)
 	# 镜体增高架（老档无字段 = 全空；真值归一化）
 	riser_fit = {}
 	# 开局护甲档 / 增高架买断态：旧版这里只清零不回读——每次重开游戏都把花钱买的
@@ -446,6 +456,7 @@ func _apply_defaults() -> void:
 	ammo_kinds_owned = {}
 	throwables = {"frag": 0, "smoke": 0, "flash": 0}
 	keycards = {}
+	consumables = {}
 	riser_fit = {}
 	armor_buy_lv = 0
 	risers_owned = false
@@ -614,6 +625,24 @@ func buy_keycard(lock_id: String) -> bool:
 
 func keycards_of(lock_id: String) -> int:
 	return _to_i(keycards.get(lock_id, 0))
+
+
+## 医疗物资（2026-12-20 用户「为什么不能在交易行买血包/止痛」）：购买/查询
+func consumables_of(kind: String) -> int:
+	return _to_i(consumables.get(kind, 0))
+
+
+func buy_consumable(kind: String) -> bool:
+	if not HDData.CONSUMABLE_BUY.has(kind):
+		return false
+	var n := _to_i(consumables.get(kind, 0))
+	if n >= HDData.CONSUMABLE_STOCK_MAX or cash < int(HDData.CONSUMABLE_BUY[kind]):
+		return false
+	cash -= int(HDData.CONSUMABLE_BUY[kind])
+	consumables[kind] = n + 1
+	save()
+	changed.emit()
+	return true
 
 
 # ================= 合同系统（2026-10 阶段 A） =================
