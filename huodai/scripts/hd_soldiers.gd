@@ -35,6 +35,17 @@ const TIER_UNIFORM := {"elite": Color(0.27, 0.28, 0.29), "boss": Color(0.14, 0.1
 	"scav": Color(0.36, 0.41, 0.28)}
 const TIER_GEAR := {"elite": Color(0.17, 0.18, 0.18), "boss": Color(0.46, 0.12, 0.1),
 	"scav": Color(0.16, 0.17, 0.15)}
+## 常规兵军装 5 套色（2026-12-20 用户「他们的建模太像了」：42 兵一个模子
+## 一个色=克隆军团，无法辨认谁是谁）——按出生槽位 slot%5 确定分配（同槽
+## 恒同色=同一张脸记得住），精英/首领/搜刮者的身份色不参与随机。
+## 全部军规色域内、与干员深灰作训服（lobby OP_UNIFORM 0.33,0.35,0.4）拉开。
+const UNIFORM_VARIANTS := [
+	{"uniform": Color(0.56, 0.43, 0.32), "gear": Color(0.40, 0.35, 0.28)},   # 沙漠赭黄（原默认）
+	{"uniform": Color(0.34, 0.40, 0.26), "gear": Color(0.28, 0.30, 0.22)},   # 橄榄绿
+	{"uniform": Color(0.42, 0.47, 0.55), "gear": Color(0.28, 0.32, 0.38)},   # 蓝灰
+	{"uniform": Color(0.45, 0.36, 0.28), "gear": Color(0.30, 0.25, 0.20)},   # 棕褐
+	{"uniform": Color(0.30, 0.34, 0.30), "gear": Color(0.22, 0.24, 0.22)},   # 深灰绿
+]
 const BOSS_BODY_SCALE := 1.08
 ## 搜刮者挑箱子的分区额外代价（米）：先外围后中心，每搜到一件代价降 30%
 const SCAV_ZONE_COST := {"center": 90.0, "dam": 60.0, "mid": 10.0, "wild": 0.0}
@@ -253,7 +264,7 @@ func _add_soldier(home: Vector3, route: Array, zone: String, tier: String, scene
 		"loot_t": 0.0, "skip": [], "prog_d": INF, "prog_t": 0.0, "stuck_n": 0,
 		"path": PackedVector3Array(), "pi": 0, "path_goal": Vector3(INF, 0, INF), "replan_t": 0.0,
 	})
-	_bodies.append(_make_body(scene, tier))
+	_bodies.append(_make_body(scene, tier, soldiers.size()))
 
 
 ## 该兵的分级数值表
@@ -956,7 +967,7 @@ func _try_fire(s: Dictionary, dt: float, dist: float) -> void:
 
 ## 单兵模型槽：GLB 实例化（scale = SOLDIER_SCALE）；材质逐兵 duplicate 上敌军赭红——
 ## 死亡淡出只影响自己（网页版每兵独立加载 GLB 的材质天然隔离，这里用 duplicate 等价）
-func _make_body(scene: PackedScene, tier: String = "regular") -> Dictionary:
+func _make_body(scene: PackedScene, tier: String = "regular", variant := -1) -> Dictionary:
 	var node: Node3D
 	var ap: AnimationPlayer = null
 	var mi: MeshInstance3D = null
@@ -993,10 +1004,19 @@ func _make_body(scene: PackedScene, tier: String = "regular") -> Dictionary:
 				var t: StandardMaterial3D = m.duplicate()
 				var hd := t.albedo_texture != null and t.normal_enabled
 				if t.resource_name == "Uniform":
-					t.albedo_color = TIER_UNIFORM.get(tier, UNIFORM_COL_HD if hd else UNIFORM_COL)
+					if tier == "regular" and variant >= 0:
+						# 常规兵 5 套军装色（克隆军团定案修复）：slot%5 确定分配
+						var uv: Dictionary = UNIFORM_VARIANTS[variant % UNIFORM_VARIANTS.size()]
+						t.albedo_color = uv["uniform"]
+					else:
+						t.albedo_color = TIER_UNIFORM.get(tier, UNIFORM_COL_HD if hd else UNIFORM_COL)
 					_emissive(t)   # 远景可见性：暖雾里赭红会隐身，微自发光提对比
 				elif t.resource_name == "Gear":
-					t.albedo_color = TIER_GEAR.get(tier, GEAR_COL_HD if hd else GEAR_COL)
+					if tier == "regular" and variant >= 0:
+						var gv: Dictionary = UNIFORM_VARIANTS[variant % UNIFORM_VARIANTS.size()]
+						t.albedo_color = gv["gear"]
+					else:
+						t.albedo_color = TIER_GEAR.get(tier, GEAR_COL_HD if hd else GEAR_COL)
 					_emissive(t)
 				mi.set_surface_override_material(si, t)
 				mats.append(t)
