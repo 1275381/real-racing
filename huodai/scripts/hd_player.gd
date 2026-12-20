@@ -26,6 +26,9 @@ const LEAN_OFF := 0.42          # 探头侧移量（米：Q/E 左右探头）
 const LEAN_ROLL := 11.0         # 探头侧滚（度：头跟着歪，地平线反向倾斜）
 const LEAN_SPEED := 6.0         # 探头过渡速率（1/秒，≈0.17s 到位）
 const LEAN_EYE_DROP := 0.05     # 探头时眼高微降（米：侧身压肩）
+const MOVE_ACCEL := 18.0        # 起步/改变方向的水平加速度（m/s²）
+const MOVE_DECEL := 24.0        # 松键后的水平减速度（m/s²）
+const LEAN_CLEARANCE := 0.10    # 探头镜头与障碍物保留的安全距离（米）
 
 ## —— viewmodel 独立视口常量 ——
 ## VM_LAYER=5 的层序契约：3D 世界 < 5 枪模合成层 < 10 HUD < 20 大厅——
@@ -67,6 +70,7 @@ var lean_cur := 0.0        # 探头平滑值（向 lean 过渡；相机侧移/�
 var _world                # 烽火地带世界（鸭子类型：obstacles_near/ground_height）
 var _eye_h := EYE_H
 var _speed := 0.0
+var _move_velocity := Vector3.ZERO
 var _bob_t := 0.0
 
 
@@ -197,6 +201,7 @@ func enter(spawn: Vector3) -> void:
 	pitch = 0.0
 	_eye_h = EYE_H
 	_speed = 0.0
+	_move_velocity = Vector3.ZERO
 	if cam != null:
 		cam.position = pos + Vector3(0, EYE_H, 0)
 		cam.rotation = Vector3(pitch, yaw + PI, 0)
@@ -237,19 +242,35 @@ func update(dt: float) -> void:
 		if Input.is_action_pressed("hd_lean_right"):
 			lean_t += 1.0
 	lean = lean_t
-	lean_cur = move_toward(lean_cur, lean_t, LEAN_SPEED * dt)
+	# 探头不能只改相机坐标。先测横向净空，贴墙时把目标偏移缩短到安全距离，
+	# 避免镜头穿过薄墙或掩体边角。
+	var safe_lean_t := lean_t
+	if _world != null and lean_t != 0.0 and _world.has_method("wall_hit"):
+		var lean_right := Vector3(-cos(yaw), 0, sin(yaw))
+		var lean_dir := lean_right * signf(lean_t)
+		var eye_base := pos + Vector3(0, _eye_h, 0)
+		var clear := float(_world.wall_hit(eye_base, lean_dir,
+				LEAN_OFF + LEAN_CLEARANCE))
+		var max_side := clampf(clear - LEAN_CLEARANCE, 0.0, LEAN_OFF)
+		safe_lean_t = signf(lean_t) * (max_side / LEAN_OFF)
+	lean_cur = move_toward(lean_cur, safe_lean_t, LEAN_SPEED * dt)
+	if lean_t == 0.0:
+		lean_cur = move_toward(lean_cur, 0.0, LEAN_SPEED * dt)
 	if moving:
 		# 常态步行 3.0 / Shift 疾跑 6.5 / 蹲再乘 0.45；斜向不超速
 		var spd := (RUN if sprinting else WALK) \
 				* (CROUCH_MUL if crouching else 1.0)
-		_speed = spd * clampf(Vector2(mf, ms).length(), 0.0, 1.0)
+		var desired_speed := spd * clampf(Vector2(mf, ms).length(), 0.0, 1.0)
 		var fwd := Vector3(sin(yaw), 0, cos(yaw))
 		# 屏幕右 = 前向 × 上。onfoot 踩过的坑：写成 (cos,0,-sin) 是屏幕左
 		var right := Vector3(-cos(yaw), 0, sin(yaw))
 		var dir := (fwd * mf + right * ms).normalized()
-		pos += dir * _speed * dt
+		_move_velocity = _move_velocity.move_toward(dir * desired_speed,
+				MOVE_ACCEL * dt)
 	else:
-		_speed = 0.0
+		_move_velocity = _move_velocity.move_toward(Vector3.ZERO, MOVE_DECEL * dt)
+	_speed = Vector2(_move_velocity.x, _move_velocity.z).length()
+	pos += _move_velocity * dt
 	if _world != null:
 		_push_out_obstacles()
 		pos.y = _world.ground_height(pos.x, pos.z, pos.y)

@@ -69,9 +69,9 @@ const PROP_PBR := {"Plaster": "stucco", "Concrete": "concrete", "Paint": "paint_
 ## 地表点缀（实拍减面版）：枯枝丛 + 低矮灌丛，散布在中环/荒野空地
 const GROUND_COVER := [
 	{"path": "res://assets/pbr/models/dry_branches_medium_01/dry_branches_medium_01_lod.glb",
-		"n": 150, "smin": 0.8, "smax": 1.35, "sy": 1.0},
+		"n": 190, "smin": 0.8, "smax": 1.35, "sy": 1.0},
 	{"path": "res://assets/pbr/models/shrub_04/shrub_04_lod.glb",
-		"n": 110, "smin": 1.8, "smax": 3.2, "sy": 1.25},
+		"n": 145, "smin": 1.8, "smax": 3.2, "sy": 1.25},
 ]
 const COVER_CHUNK := 50.0          # 散布分块边长（分块才能按距离裁剪/切 LOD）
 ## GLB 失败时的兜底盒底色（贴合各道具材质气质）

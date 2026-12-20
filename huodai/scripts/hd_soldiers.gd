@@ -49,7 +49,7 @@ const UNIFORM_VARIANTS := [
 const BOSS_BODY_SCALE := 1.08
 ## 搜刮者挑箱子的分区额外代价（米）：先外围后中心，每搜到一件代价降 30%
 const SCAV_ZONE_COST := {"center": 90.0, "dam": 60.0, "mid": 10.0, "wild": 0.0}
-const UNIFORM_EMISSION := 0.18             # 军装/装具微自发光：远景从雾里提对比（问题②，宁少勿假）
+const UNIFORM_EMISSION := 0.06             # 仅保留少量环境反射，避免军装像发光目标
 
 const AI_TICK := 1.0 / 60.0     # AI 定步（battlefield.gd:22，与渲染帧解耦）
 const ENEMY_HP := 100.0
@@ -1038,7 +1038,7 @@ func _emissive(m: StandardMaterial3D) -> void:
 	m.emission = m.albedo_color
 	# 写实士兵（带布料贴图）自发光减到 1/3：实拍天空 + 全局光下已足够醒目，
 	# 原 0.18 会把织纹压平成一块发光的纯色
-	m.emission_energy_multiplier = UNIFORM_EMISSION * (0.35 if m.albedo_texture != null else 1.0)
+	m.emission_energy_multiplier = UNIFORM_EMISSION * (0.22 if m.albedo_texture != null else 1.0)
 
 
 ## 同步模型位置朝向 + 按状态切动画：death / 移动交火 walk / 移动 run / 原地交火 aim / idle

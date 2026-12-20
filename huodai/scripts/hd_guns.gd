@@ -234,7 +234,20 @@ const HAND_GRIP_OFF := Vector3(0.0, -0.055, 0.03)  # 握匣点（匣中偏下偏
 const HAND_PULL_OFF := Vector3(0.015, -0.24, 0.10) # 拔出终点（向下抽出再甩开）
 const HAND_HOLD_OFF := Vector3(0.0, -0.095, 0.03)  # 托新匣掌心（匣底正下）
 
-## 胸前提枪姿态（已按用户要求整体移除：枪常驻肩射位，无胸前横端/横晃/双手）
+## 常驻第一人称双手：枪保持肩射时，画面下方持续能看到前臂和手套，避免
+## 武器像悬浮在镜头前。双手在独立 viewmodel 世界中跟随 ADS 收拢，换弹时
+## 由专用换弹手接管，检视和高倍镜藏枪时自动隐藏。
+const IDLE_HAND_SCALE := 0.78
+const IDLE_HAND_HIP_L := Vector3(-0.15, -0.28, -0.49)
+const IDLE_HAND_HIP_R := Vector3(0.18, -0.25, -0.44)
+const IDLE_HAND_ADS_L := Vector3(-0.085, -0.19, -0.40)
+const IDLE_HAND_ADS_R := Vector3(0.10, -0.18, -0.38)
+const IDLE_SLEEVE_HIP_L := Vector3(-0.27, -0.34, -0.18)
+const IDLE_SLEEVE_HIP_R := Vector3(0.29, -0.32, -0.12)
+const IDLE_SLEEVE_ADS_L := Vector3(-0.18, -0.23, -0.15)
+const IDLE_SLEEVE_ADS_R := Vector3(0.20, -0.22, -0.12)
+
+## 胸前提枪姿态（已移除：枪常驻肩射位；双手只作为常驻第一人称支撑模型）
 
 ## 每发后坐力（度）：[基础上抬, 连发累增系数, 水平漂移幅度]（onfoot 同表）。
 ## 2026-10 扩充七枪：vector 最柔（Super V 卖点）/ akm·scarh 大后坐（7.62 世界观）；
@@ -451,6 +464,7 @@ var _eject_pool: Array = []         # 抛壳池 {mi,vel,spin,t}（vm 世界空�
 var _eject_i := 0
 var _eject_t := -1.0                # 栓机循环倒计时（>0 蓄抛）
 var _hand: Node3D                   # 换弹手部替身（vm 相机子节点，与枪架同级同世界，仅换弹可见）
+var _idle_hands: Node3D             # 常驻第一人称双手/前臂（正常持枪可见）
 var _falling_vel := Vector3.ZERO
 var _mag_scale := Vector3.ONE   # 掉落匣替身按枪种弹匣尺寸的缩放（渐隐时保持比例）
 var _falling := false
@@ -493,6 +507,7 @@ func setup(player, world, audio, tracers) -> void:
 	self.tracers = tracers
 	_setup_fx()
 	_ensure_falling_mag()
+	_ensure_idle_hands()
 
 
 ## 进场：按 loadout 建两把枪模（常驻相机下，切枪只切可见性不重建）、装 primary。
@@ -850,6 +865,7 @@ func update(dt: float) -> void:
 			+ Vector3(0.0, -0.012 * _stab_t, -0.075 * sin(_stab_t * PI))
 	holder.rotation_degrees = GUN_HIP_ROT.lerp(Vector3.ZERO, _ads) + _reload_rot \
 			+ insp_rot
+	_update_idle_hands(holder)
 	# 枪口火光衰减
 	if _flash_t > 0.0:
 		_flash_t -= dt
@@ -3165,7 +3181,8 @@ func try_fire() -> void:
 		var pdir := (base_dir + right * jitter.x + up * jitter.y).normalized()
 		var t_ad: float = 0.0 if int(ammo.get("pen", 2)) >= 90 \
 				else float(_g.get("ad", 0.0))
-		var b: Dictionary = {"pos": muzzle, "dir": pdir, "vel": mv,
+		var b: Dictionary = {"pos": muzzle, "dir": pdir, "dir_last": pdir, "vel": mv,
+				"velocity": pdir * mv,
 				"left": max_r, "dmg": dmg,
 				"dmg_mul": float(ammo.get("dmg_mul", 1.0)),
 				"t_ad": t_ad, "pen": int(ammo.get("pen", 2)),
@@ -3515,10 +3532,10 @@ func bullets_alive() -> int:
 	return _bullets.size()
 
 
-## 弹丸逐帧推进（2026-12-05 枪口初速机制）：每颗弹丸 vel（=GUNS mv，枪口
-## 初速 m/s）× dt 前进一段，段射线查命中（raycast_all：墙/士兵/靶全是线段
-## 判定，弹速再快也不隧道）；命中即按原链结算并死掉，飞行中目标可以走掉
-## =远距离打移动目标要提前量（三角洲同款手感）；射程耗尽自然消失。
+## 弹丸逐帧推进（2026-12-05 枪口初速机制）：每颗弹丸以独立速度向量前进，
+## 每帧施加重力下坠，段射线查命中（raycast_all：墙/士兵/靶全是线段判定，
+## 弹速再快也不隧道）；命中即按原链结算并死掉，飞行中目标可以走掉，远距离
+## 打移动目标需要提前量；射程耗尽自然消失。
 ## 帧序：update 头部调用（main 的菜单/暂停门在 update 之上，弹丸随游戏冻结）
 func _tick_bullets(dt: float) -> void:
 	if _bullets.is_empty():
@@ -3526,12 +3543,27 @@ func _tick_bullets(dt: float) -> void:
 	var alive: Array = []
 	for b_v in _bullets:
 		var b: Dictionary = b_v
-		var step: float = minf(float(b["vel"]) * dt, float(b["left"]))
-		var h := raycast_all(Vector3(b["pos"]), Vector3(b["dir"]), step)
+		# 弹道使用独立速度向量，逐帧受重力影响。射线覆盖完整弧段，避免高速
+		# 弹丸穿过薄掩体，同时保留远距离提前量。
+		var velocity: Vector3 = Vector3(b.get("velocity",
+				Vector3(b["dir"]) * float(b["vel"])))
+		# 保留测试/调试工具直接改 dir 的兼容性。正式玩法中 dir 不变，
+		# 外部校准弹道时则从新方向重新生成初速向量。
+		if not b.has("dir_last") or Vector3(b["dir_last"]) != Vector3(b["dir"]):
+			velocity = Vector3(b["dir"]) * float(b["vel"])
+			b["dir_last"] = Vector3(b["dir"])
+		var displacement := velocity * dt + Vector3.DOWN * 4.905 * dt * dt
+		var step := displacement.length()
+		step = minf(step, float(b["left"]))
+		var segment := displacement.normalized() * step \
+				if step > 0.00001 else Vector3.ZERO
+		var ray_dir := segment.normalized() if segment.length() > 0.00001 else Vector3(b["dir"])
+		var h := raycast_all(Vector3(b["pos"]), ray_dir, step)
 		if str(h.get("type", "")) != "":
 			_bullet_hit(b, h)
 			continue   # 弹丸死亡（曳光在 _bullet_hit 里收尾补火花）
-		b["pos"] = Vector3(b["pos"]) + Vector3(b["dir"]) * step
+		b["pos"] = Vector3(b["pos"]) + segment
+		b["velocity"] = velocity + Vector3.DOWN * 9.81 * dt
 		b["left"] = float(b["left"]) - step
 		if float(b["left"]) > 0.0:
 			alive.append(b)
@@ -4526,63 +4558,165 @@ func _ensure_hand() -> void:
 	player.vm_cam.add_child(_hand)
 
 
-## 手套构造（不入树、默认隐身）：暗色战术手套低模（护腕 + 掌 + 四指各两节
-## + 拇指两节，BoxMesh 拼装），材质关深度测试同枪模——换弹手（_hand）专用
+func _ensure_idle_hands() -> void:
+	if _idle_hands != null or player == null or player.vm_cam == null:
+		return
+	_idle_hands = Node3D.new()
+	_idle_hands.name = "idle_hands"
+	player.vm_cam.add_child(_idle_hands)
+	var left := _build_hand()
+	left.name = "support_hand"
+	left.scale = Vector3.ONE * IDLE_HAND_SCALE
+	left.visible = true
+	_idle_hands.add_child(left)
+	var right := _build_hand()
+	right.name = "trigger_hand"
+	right.scale = Vector3.ONE * IDLE_HAND_SCALE
+	right.visible = true
+	_idle_hands.add_child(right)
+	# 前臂用低面数圆柱补出袖口和腕部，材质沿用同一套哑光战术布料。
+	var sleeve_mat := StandardMaterial3D.new()
+	sleeve_mat.albedo_color = Color(0.12, 0.14, 0.15)
+	sleeve_mat.roughness = 0.9
+	sleeve_mat.no_depth_test = true
+	sleeve_mat.render_priority = 8
+	var sleeve_rib_mat := StandardMaterial3D.new()
+	sleeve_rib_mat.albedo_color = Color(0.055, 0.065, 0.07)
+	sleeve_rib_mat.roughness = 0.96
+	sleeve_rib_mat.no_depth_test = true
+	sleeve_rib_mat.render_priority = 9
+	for spec in [["left_sleeve", IDLE_SLEEVE_HIP_L], ["right_sleeve", IDLE_SLEEVE_HIP_R]]:
+		var bm := CapsuleMesh.new()
+		bm.radius = 0.052
+		bm.height = 0.38
+		bm.radial_segments = 8
+		bm.rings = 3
+		bm.material = sleeve_mat
+		var mi := MeshInstance3D.new()
+		mi.name = str(spec[0])
+		mi.mesh = bm
+		mi.position = spec[1]
+		mi.rotation_degrees = Vector3(0, 0,
+				-18 if str(spec[0]).begins_with("left") else 18)
+		mi.layers |= 1 << 1
+		_idle_hands.add_child(mi)
+		var rib := MeshInstance3D.new()
+		rib.name = "%s_cuff" % str(spec[0])
+		var rib_mesh := CylinderMesh.new()
+		rib_mesh.top_radius = 0.060
+		rib_mesh.bottom_radius = 0.060
+		rib_mesh.height = 0.045
+		rib_mesh.radial_segments = 10
+		rib_mesh.material = sleeve_rib_mat
+		rib.mesh = rib_mesh
+		rib.position = Vector3(spec[1]) + Vector3(0.0, -0.17, 0.0)
+		rib.rotation_degrees = mi.rotation_degrees
+		rib.layers |= 1 << 1
+		_idle_hands.add_child(rib)
+
+
+func _update_idle_hands(holder: Node3D) -> void:
+	_ensure_idle_hands()
+	if _idle_hands == null:
+		return
+	var show: bool = cur_id != "knife" and holder.visible and reloading <= 0.0 \
+			and _inspect_t <= 0.0 and player != null and not player.dead
+	_idle_hands.visible = show
+	if not show:
+		return
+	var k := clampf(_ads, 0.0, 1.0)
+	var left := _idle_hands.get_node_or_null("support_hand") as Node3D
+	var right := _idle_hands.get_node_or_null("trigger_hand") as Node3D
+	var sleeve_l := _idle_hands.get_node_or_null("left_sleeve") as Node3D
+	var sleeve_r := _idle_hands.get_node_or_null("right_sleeve") as Node3D
+	var cuff_l := _idle_hands.get_node_or_null("left_sleeve_cuff") as Node3D
+	var cuff_r := _idle_hands.get_node_or_null("right_sleeve_cuff") as Node3D
+	if left != null:
+		left.position = IDLE_HAND_HIP_L.lerp(IDLE_HAND_ADS_L, k)
+	if right != null:
+		right.position = IDLE_HAND_HIP_R.lerp(IDLE_HAND_ADS_R, k)
+	if sleeve_l != null:
+		sleeve_l.position = IDLE_SLEEVE_HIP_L.lerp(IDLE_SLEEVE_ADS_L, k)
+	if sleeve_r != null:
+		sleeve_r.position = IDLE_SLEEVE_HIP_R.lerp(IDLE_SLEEVE_ADS_R, k)
+	if cuff_l != null:
+		cuff_l.position = sleeve_l.position + Vector3(0.0, -0.17, 0.0)
+	if cuff_r != null:
+		cuff_r.position = sleeve_r.position + Vector3(0.0, -0.17, 0.0)
+
+
+## 手套构造（不入树、默认隐身）：圆角分段战术手套。掌背、腕口、四指两节、
+## 拇指、指关节护板和掌心防滑片分别成形，避免旧版 BoxMesh 拼装的玩具手感。
 func _build_hand() -> Node3D:
 	var hand := Node3D.new()
 	var glove := StandardMaterial3D.new()
-	glove.albedo_color = Color(0.15, 0.16, 0.18)
-	glove.roughness = 0.85
+	glove.albedo_color = Color(0.075, 0.085, 0.095)
+	glove.roughness = 0.72
+	glove.metallic = 0.02
 	glove.no_depth_test = true
 	glove.render_priority = 10
-	glove.emission_enabled = true
-	glove.emission = Color(0.19, 0.2, 0.22)
-	glove.emission_energy_multiplier = 0.55
+	glove.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var cuff := StandardMaterial3D.new()
-	cuff.albedo_color = Color(0.1, 0.11, 0.13)
-	cuff.roughness = 0.9
+	cuff.albedo_color = Color(0.035, 0.045, 0.052)
+	cuff.roughness = 0.92
 	cuff.no_depth_test = true
 	cuff.render_priority = 10
-	cuff.emission_enabled = true
-	cuff.emission = Color(0.13, 0.14, 0.16)
-	cuff.emission_energy_multiplier = 0.55
-	var add := func(sz: Vector3, pos: Vector3, rot_deg: Vector3,
-			mat: Material) -> void:
-		var bm := BoxMesh.new()
-		bm.size = sz
-		bm.material = mat
+	var rubber := StandardMaterial3D.new()
+	rubber.albedo_color = Color(0.025, 0.03, 0.034)
+	rubber.roughness = 0.98
+	rubber.no_depth_test = true
+	rubber.render_priority = 11
+	var add_capsule := func(nm: String, radius: float, height: float,
+			pos: Vector3, rot_deg: Vector3, mat: Material) -> MeshInstance3D:
+		var cm := CapsuleMesh.new()
+		cm.radius = radius
+		cm.height = height
+		cm.radial_segments = 10
+		cm.rings = 4
+		cm.material = mat
 		var mi := MeshInstance3D.new()
-		mi.mesh = bm
+		mi.name = nm
+		mi.mesh = cm
 		mi.position = pos
 		mi.rotation_degrees = rot_deg
-		mi.layers |= 1 << 1   # 入补光层 2（与枪模同层）：vm_fill 只照层 2，换弹手才被照到
+		mi.layers |= 1 << 1
 		hand.add_child(mi)
-	# 手部局部坐标：四指朝 -Z 伸展、拇指在 +X 侧；握匣姿态的整体转角
-	# 由 _update_reload_hand 按 prog 控制
-	add.call(Vector3(0.085, 0.05, 0.055), Vector3(0, -0.006, 0.095), Vector3.ZERO, cuff)
-	add.call(Vector3(0.07, 0.04, 0.05), Vector3(0, 0.0, 0.05), Vector3.ZERO, glove)
-	add.call(Vector3(0.072, 0.026, 0.09), Vector3(0, 0.0, -0.012), Vector3.ZERO, glove)
-	# 腕过渡块（第 2 轮验收：指分节直接接前臂黑块无腕/掌过渡——指根与
-	# 掌之间补一节渐厚腕块，手背轮廓成「指节→腕→掌→护腕」四级梯减，
-	# 拉翼勾握/换弹握匣两份手模同受益（同一 _build_hand 构造））
-	add.call(Vector3(0.068, 0.034, 0.046), Vector3(0, 0.004, -0.036),
-			Vector3.ZERO, glove)
-	# 四指：食指到小指各两节 [x 偏移, 近节长, 末节长]，指节微勾（握匣姿态）
+		return mi
+	# 手部局部坐标：手腕在 +Z，四指朝 -Z，拇指从 +X 侧包住握把。
+	# 这套形状同时服务常驻持枪、换弹和拉机柄动画。
+	add_capsule.call("wrist", 0.031, 0.095, Vector3(0, 0.0, 0.088),
+			Vector3.ZERO, cuff)
+	add_capsule.call("cuff_rib", 0.038, 0.018, Vector3(0, 0.0, 0.132),
+			Vector3.ZERO, rubber)
+	add_capsule.call("palm", 0.042, 0.086, Vector3(0, -0.002, 0.025),
+			Vector3(90, 0, 0), glove)
+	add_capsule.call("palm_guard", 0.028, 0.054, Vector3(0, -0.030, 0.005),
+			Vector3(90, 0, 0), rubber)
+	# 四指：近节略粗，末节收细并向掌心弯曲，形成真实的指骨节奏。
 	var fingers: Array = [[0.027, 0.043, 0.03], [0.009, 0.045, 0.032],
 			[-0.009, 0.042, 0.03], [-0.027, 0.034, 0.026]]
+	var fi := 0
 	for f in fingers:
 		var fx: float = float(f[0])
 		var l1: float = float(f[1])
 		var l2: float = float(f[2])
-		add.call(Vector3(0.016, 0.02, l1), Vector3(fx, -0.002, -0.057 - l1 * 0.5),
-				Vector3(12, 0, 0), glove)
-		add.call(Vector3(0.0145, 0.018, l2), Vector3(fx, 0.01, -0.055 - l1 - l2 * 0.5),
-				Vector3(34, 0, 0), glove)
-	# 拇指：自掌侧斜前包扣两节
-	add.call(Vector3(0.019, 0.02, 0.048), Vector3(0.043, 0.008, -0.03),
-			Vector3(0, 25, 12), glove)
-	add.call(Vector3(0.016, 0.018, 0.032), Vector3(0.026, 0.018, -0.068),
-			Vector3(0, 48, 20), glove)
+		var bend := 8.0 + float(fi) * 2.5
+		add_capsule.call("finger_%d_prox" % fi, 0.0105, l1,
+				Vector3(fx, 0.002, -0.040 - l1 * 0.5), Vector3(bend, 0, 0), glove)
+		add_capsule.call("finger_%d_dist" % fi, 0.0085, l2,
+				Vector3(fx, 0.010, -0.042 - l1 - l2 * 0.5),
+				Vector3(30.0 + bend, 0, 0), glove)
+		# 每根手指根部留一条深色关节缝，近距离看不会糊成一整块。
+		add_capsule.call("finger_%d_knuckle" % fi, 0.0115, 0.009,
+				Vector3(fx, 0.014, -0.037), Vector3(90, 0, 0), rubber)
+		fi += 1
+	# 拇指两节从掌侧斜向前包扣握把，末端带一块防滑护片。
+	add_capsule.call("thumb_base", 0.012, 0.043, Vector3(0.040, 0.006, -0.018),
+			Vector3(0, 28, 12), glove)
+	add_capsule.call("thumb_tip", 0.010, 0.031, Vector3(0.026, 0.014, -0.060),
+			Vector3(0, 52, 20), glove)
+	add_capsule.call("thumb_guard", 0.013, 0.022, Vector3(0.047, -0.004, -0.021),
+			Vector3(0, 30, 12), rubber)
 	hand.visible = false
 	return hand
 

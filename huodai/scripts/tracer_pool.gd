@@ -32,7 +32,8 @@ func setup(count: int, color: Color, energy: float, thick := 0.022) -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
 		_pool.append({"mi": mi, "from": Vector3.ZERO, "dir": Vector3.FORWARD,
-				"dist": 0.0, "s": -1.0, "impact": false, "vel": 0.0, "tok": 0})
+				"dist": 0.0, "s": -1.0, "impact": false, "vel": 0.0,
+				"gravity": Vector3.ZERO, "time": 0.0, "tok": 0})
 
 
 ## impact：飞到落点时回调 on_arrive（命中墙/人/车才要火花，打空不要）
@@ -54,6 +55,8 @@ func spawn(from: Vector3, to: Vector3, impact: bool) -> void:
 	slot["s"] = 0.0
 	slot["impact"] = impact
 	slot["vel"] = 0.0   # 0 = 用 SPEED 旧口径（spawn 路径曳光恒速）
+	slot["gravity"] = Vector3.ZERO
+	slot["time"] = 0.0
 	slot["tok"] += 1
 	_place(slot)
 
@@ -61,7 +64,8 @@ func spawn(from: Vector3, to: Vector3, impact: bool) -> void:
 ## 弹丸随行曳光（2026-12-05 枪口初速机制）：以真实初速 vel 飞向 max_dist，
 ## 返回句柄 {i, tok}——弹丸命中/射程尽时 stop_bullet 定位收尾（不靠 tick
 ## 飞满全程；tick 只负责推进与射程尽自灭）。句柄失效（槽已被复用）静默忽略
-func spawn_bullet(from: Vector3, dir: Vector3, vel: float, max_dist: float) -> Dictionary:
+func spawn_bullet(from: Vector3, dir: Vector3, vel: float, max_dist: float,
+		gravity := Vector3(0.0, -9.81, 0.0)) -> Dictionary:
 	var slot: Dictionary = _pool[_i]
 	var idx := _i
 	_i = (_i + 1) % _pool.size()
@@ -74,6 +78,8 @@ func spawn_bullet(from: Vector3, dir: Vector3, vel: float, max_dist: float) -> D
 	slot["s"] = 0.0
 	slot["impact"] = false   # 到点火花只由弹丸死亡驱动（命中=stop_bullet，射程尽=无火花）
 	slot["vel"] = vel
+	slot["gravity"] = gravity
+	slot["time"] = 0.0
 	slot["tok"] += 1
 	_place(slot)
 	return {"i": idx, "tok": int(slot["tok"])}
@@ -100,6 +106,7 @@ func tick(dt: float) -> void:
 			continue
 		var v: float = float(slot["vel"])
 		slot["s"] = float(slot["s"]) + (v if v > 0.0 else SPEED) * dt
+		slot["time"] = float(slot.get("time", 0.0)) + dt
 		var dist: float = slot["dist"]
 		if float(slot["s"]) - LEN >= dist:
 			slot["s"] = -1.0
@@ -128,8 +135,12 @@ func _place(slot: Dictionary) -> void:
 		head = minf(tail + minf(LEN, dist), dist)
 	var from: Vector3 = slot["from"]
 	var dir: Vector3 = slot["dir"]
-	var a := from + dir * tail
-	var b := from + dir * head
+	var speed := float(slot["vel"]) if float(slot["vel"]) > 0.0 else SPEED
+	var gravity: Vector3 = Vector3(slot.get("gravity", Vector3.ZERO))
+	var t_head := float(slot.get("time", 0.0))
+	var t_tail := maxf(0.0, t_head - LEN / speed)
+	var a := from + dir * tail + gravity * (0.5 * t_tail * t_tail)
+	var b := from + dir * head + gravity * (0.5 * t_head * t_head)
 	var up := Vector3.UP if absf(dir.y) < 0.98 else Vector3.RIGHT
 	mi.look_at_from_position((a + b) * 0.5, b, up)
 	mi.scale = Vector3(1, 1, b.distance_to(a))

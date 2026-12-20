@@ -3555,7 +3555,7 @@ func _run() -> void:
 	main.player.update(0.05)
 
 	# §持枪姿态（胸前提枪已移除）：出发后枪常驻肩射位（GUN_HIP 锚点），
-	# 无胸前横端/横晃/双手——开镜对位照常
+	# 双手/前臂常驻在 viewmodel 下方，换弹时再由专用动画手接管。
 	main._start_mission({"primary": "rifle", "secondary": "pistol"})
 	await frames(8)
 	var c_h: Node3D = main.guns._guns["primary"]["holder"]
@@ -3564,6 +3564,13 @@ func _run() -> void:
 		"pos=%s" % str(c_h.position))
 	check("无胸前横置（滚转 ≈3°）", absf(c_h.rotation_degrees.z - 3.0) < 1.0,
 		"z=%.1f°" % c_h.rotation_degrees.z)
+	var idle_hands: Node3D = main.guns._idle_hands
+	check("常驻双手/前臂节点在位且正常持枪可见",
+		idle_hands != null and idle_hands.visible
+		and idle_hands.get_node_or_null("support_hand") != null
+		and idle_hands.get_node_or_null("trigger_hand") != null
+		and idle_hands.get_node_or_null("left_sleeve") != null
+		and idle_hands.get_node_or_null("right_sleeve") != null)
 	# 开镜：枪回 ADS 瞄准位（枪顶 AABB 对准星正下方，onfoot 同款）
 	Input.action_press("hd_scope")
 	var ads_ok := false
@@ -5773,6 +5780,11 @@ func _run() -> void:
 	main.guns.try_fire()
 	check("开火后弹丸在飞（不再瞬发结算）", main.guns.bullets_alive() >= 1,
 			"n=%d" % main.guns.bullets_alive())
+	var gravity_bullet: Dictionary = main.guns._bullets[main.guns._bullets.size() - 1]
+	var vy_before: float = float(gravity_bullet["velocity"].y)
+	main.guns._tick_bullets(dt_f)
+	check("弹丸速度向量受重力下坠", float(gravity_bullet["velocity"].y) < vy_before,
+			"vy=%.2f→%.2f" % [vy_before, float(gravity_bullet["velocity"].y)])
 	# 钉弹道（散布去随机）：刚出膛的弹丸钉到「枪口→固定靶心」标准射线——
 	# 飞行/碰撞/计时管线全真实，仅初始方向去随机（枪口出膛点与眼睛瞄准线
 	# 有 ~0.3m 平行偏置，75m 外擦着靶箱错过=hp 不掉，故钉向）。确认射线与
@@ -5836,7 +5848,10 @@ func _run() -> void:
 	main._back_to_lobby()
 
 	print("[huodai] %s（失败 %d 项）" % ["ALL PASS" if fails == 0 else "FAILED", fails])
+	# 先释放主场景，再给渲染线程两帧回收延迟 RID，避免 headless 回归结束时
+	# 留下整棵场景树。临时枪模仍由各段夹具自行释放。
 	main.free()
+	await frames(2)
 	quit(0 if fails == 0 else 1)
 
 
