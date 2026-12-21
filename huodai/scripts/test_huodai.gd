@@ -4351,6 +4351,94 @@ func _run() -> void:
 				and cy_mpos_rt.is_equal_approx(cy_mp + cy_dl * HDGuns.GUN_SCALE),
 			"rack.id=%s rack.mag_pos=%s static=%s" % [str(main.guns._guns["primary"]["id"]),
 			str(cy_mpos_rt), str(cy_mp + cy_dl * HDGuns.GUN_SCALE)])
+		# 可拆弹鼓（2026-12-21 主会话复核补修）：局内枪架的枪身不烤弹鼓——全枪零件
+		# merge_unibody 之后鼓烤进枪身就只能「换弹全程鼓留在枪上、掉一个方盒」；现在
+		# 枪身只留井套，弹鼓装配件（输弹塔 + 鼓体）挂在动画匣节点下随换弹动画走。
+		# 锁四件事：① 拆分不丢不重——整枪（烤鼓）顶点 − 整枪（只井套）顶点 == 装配件
+		# 顶点；② 在场枪身顶点 == 只井套整枪；③ 装配件静置位 == 烤进枪身位（相对枪身根
+		# 的包围盒 == 静态 ash12_drum 包围盒 + Δ，枪身子件出厂平移）；④ 换弹中段
+		# （0.25~0.55）装配件隐、掉落替身换鼓形不缩放，0.55 后自下滑入、结束归位补满。
+		# 此刻环境变量 = "cyclone,"、在场枪架 = ash12+cyclone（上一项已锁）
+		var cy_full: Node3D = main.guns._build_gun_visual("ash12")
+		var cy_well: Node3D = main.guns._build_gun_visual("ash12", false, true)
+		var cy_assy_s: Node3D = HDGuns.AR_LIB.ash12_drum_detached(HDGuns._ar_mats())
+		var cy_full_v: int = _mesh_verts(cy_full)
+		var cy_well_v: int = _mesh_verts(cy_well)
+		var cy_assy_v: int = _mesh_verts(cy_assy_s)
+		# 装配件在容器局部坐标里的包围盒（输弹塔顶..鼓底）——局内静置位的期望值由它
+		# 推导：容器局部点在枪身根帧 = 自身 + 容器原点 + Δ（枪身子件出厂平移）
+		var cy_assy_a: AABB = HDGuns._aabb_in(cy_assy_s, cy_assy_s)
+		cy_full.free()
+		cy_well.free()
+		cy_assy_s.free()
+		var cy_exp := AABB(cy_assy_a.position + HDGuns.AR_LIB.ASH12_MAG_POS + cy_dl,
+				cy_assy_a.size)
+		check("可拆弹鼓拆分不丢不重：整枪（烤鼓）− 整枪（只井套）== 装配件顶点",
+			cy_full_v > cy_well_v and cy_full_v - cy_well_v == cy_assy_v,
+			"full=%d well=%d assy=%d diff=%d" % [cy_full_v, cy_well_v, cy_assy_v,
+			cy_full_v - cy_well_v])
+		var cy_rg: Dictionary = main.guns._guns["primary"]
+		var cy_rmag: MeshInstance3D = cy_rg["mag"]
+		var cy_rgun: Node3D = null
+		for cy_rc in (cy_rg["holder"] as Node3D).get_children():
+			if (cy_rc as Node).has_meta("gun_id"):
+				cy_rgun = cy_rc as Node3D
+		var cy_det_ok := false
+		var cy_det_msg := "gun=%s" % str(cy_rgun != null)
+		if cy_rgun != null and cy_rmag.get_child_count() == 1:
+			var cy_rassy: Node3D = cy_rmag.get_child(0)
+			# 装配件（动画匣节点子件）→ 动画匣节点帧 → 枪身根帧（两者同父 holder，
+			# 局部变换互逆）；_aabb_in 只沿父链累计，装配件不在枪身根下所以要手工换帧
+			var cy_to_gun: Transform3D = cy_rgun.transform.affine_inverse() * cy_rmag.transform
+			var cy_ra: AABB = cy_to_gun * HDGuns._aabb_in(cy_rassy, cy_rmag)
+			cy_det_ok = bool(cy_rg.get("drum_detached", false)) and bool(cy_rg["show_mag"]) \
+					and cy_rmag.mesh == null and cy_rmag.visible \
+					and _mesh_verts(cy_rassy) == cy_assy_v \
+					and _mesh_verts(cy_rgun) == cy_well_v \
+					and cy_ra.position.is_equal_approx(cy_exp.position) \
+					and cy_ra.end.is_equal_approx(cy_exp.end) \
+					and absf(cy_ra.position.y - (cy_da.position.y + cy_dl.y)) < 1e-5 \
+					and absf(cy_ra.position.z - (cy_da.position.z + cy_dl.z)) < 1e-5 \
+					and absf(cy_ra.end.x - cy_da.end.x) < 1e-5 \
+					and absf(cy_ra.end.z - (cy_da.end.z + cy_dl.z)) < 1e-5
+			cy_det_msg = "flag=%s show=%s mesh=%s body=%d/%d assy=%d aabb=%s expect=%s drum=%s" % [
+				str(cy_rg.get("drum_detached", "缺键")), str(cy_rg["show_mag"]),
+				str(cy_rmag.mesh), _mesh_verts(cy_rgun), cy_well_v, _mesh_verts(cy_rassy),
+				str(cy_ra), str(cy_exp), str(cy_da)]
+		check("可拆弹鼓在位：局内枪身不含弹鼓（顶点 == 只井套整枪）· 装配件挂动画匣节点下 · 静置位 == 烤进枪身位",
+			cy_det_ok, cy_det_msg)
+		# ④ 换弹全程（直推 update：1/60 步长，3.1s = 186 帧）
+		var cy_ammo0: int = main.guns.ammo
+		var cy_res0: int = main.guns.reserve
+		main.guns.ammo = 10
+		main.guns.start_reload()
+		for i in 90:
+			main.guns.update(1.0 / 60.0)   # prog ≈ 0.48：隐鼓窗口内
+		var cy_fm = main.guns._falling_mag
+		var cy_hide_ok: bool = not cy_rmag.visible and cy_fm != null and cy_fm.visible \
+				and cy_fm.mesh is CylinderMesh and cy_fm.scale.is_equal_approx(Vector3.ONE)
+		var cy_hide_msg := "mag.vis=%s t=%.3f falling=%s mesh=%s scale=%s" % [str(cy_rmag.visible),
+			main.guns.reloading, str(cy_fm != null),
+			str(cy_fm.mesh.get_class()) if cy_fm != null else "-",
+			str(cy_fm.scale) if cy_fm != null else "-"]
+		for i in 60:
+			main.guns.update(1.0 / 60.0)   # prog ≈ 0.81：新鼓自下滑入中
+		var cy_slide_ok: bool = cy_rmag.visible and cy_rmag.position.y < cy_mpos_rt.y - 0.001
+		var cy_slide_msg := "mag.vis=%s pos.y=%.4f rest=%.4f t=%.3f" % [str(cy_rmag.visible),
+			cy_rmag.position.y, cy_mpos_rt.y, main.guns.reloading]
+		var cy_fin := 0
+		while main.guns.reloading > 0.0 and cy_fin < 120:
+			main.guns.update(1.0 / 60.0)
+			cy_fin += 1
+		var cy_done_ok: bool = main.guns.reloading == 0.0 and main.guns.ammo == 60 \
+				and cy_rmag.visible and cy_rmag.position.is_equal_approx(cy_mpos_rt)
+		var cy_done_msg := "t=%.3f ammo=%d mag.vis=%s pos=%s rest=%s" % [main.guns.reloading,
+			main.guns.ammo, str(cy_rmag.visible), str(cy_rmag.position), str(cy_mpos_rt)]
+		main.guns.ammo = cy_ammo0   # 夹具复位：换弹动了 ammo/reserve，还原
+		main.guns.reserve = cy_res0
+		check("可拆弹鼓换弹：0.25~0.55 鼓离枪隐去 + 掉落替身为鼓形不缩放 · 0.55 后自下滑入 · 结束归位补满 60",
+			cy_hide_ok and cy_slide_ok and cy_done_ok,
+			"隐鼓[%s] 滑入[%s] 归位[%s]" % [cy_hide_msg, cy_slide_msg, cy_done_msg])
 	# 腰射位偏移 + 腰射转角（外观验收 R2 清单 3、独立终审清单 3「腰射图鼓面读不出」）：
 	# 静态口径 + 运行时口径（见段首注释与 hd_guns.gd KIT_HIP_OFF / KIT_HIP_ROT 头注）
 	var cy_hk: Vector3 = HDGuns._hip_off("ash12")   # 此刻环境变量 = "cyclone,"

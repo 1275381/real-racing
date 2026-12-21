@@ -2116,6 +2116,11 @@ static func _ar_tenglong(mats: Dictionary, root: Node3D) -> void:
 			base_c, Vector3(12.0, 0, 0), 0.001, 3)
 
 
+## ASH-12 弹匣容器 mag_ash12 的枪身局部原点（_ar_ash12 建容器、hd_guns._mount_slot
+## 给可拆弹鼓装配件算挂载变换，两处同源）
+const ASH12_MAG_POS := Vector3(0, -0.058, 0.20)
+
+
 ## ASH-12 突击步枪（2026-11-01 商店枪·12.7×55mm 无托重弹突击步枪，现实
 ## 原型 ASh-12.7/ShAK-12——TsKIB SOO 研制、俄 FSB 特战 CQB 用枪）考证特征
 ## 逐条落件（HDGunLib 高模重建——基线与红线见 HDGunLib.POLY_MIN["ash12"]；
@@ -2363,7 +2368,7 @@ static func _ar_ash12(mats: Dictionary, root: Node3D) -> void:
 	# 一行不进：改码前后 probe_stock_fp 指纹逐字相同
 	var mag := Node3D.new()
 	mag.name = "mag_ash12"
-	mag.position = Vector3(0, -0.058, 0.20)
+	mag.position = ASH12_MAG_POS
 	root.add_child(mag)
 	var mods: Dictionary = mats.get("_ash12_mods", {})
 	var kit := bool(mods.get("cyclone", false))
@@ -2381,7 +2386,11 @@ static func _ar_ash12(mats: Dictionary, root: Node3D) -> void:
 			GUN_LIB.chamfer_box(mag, ply, Vector3(0.058, 0.007, 0.106),
 					cm_c, Vector3(7.0 * float(i), 0, 0), 0.0008, 2)
 	else:
-		_ar_ash12_drum(mats, mag)
+		# 局内枪架走「可拆弹鼓」（hd_guns._mount_slot 经 _ar_build_ex 传
+		# _ash12_drum_detached）：枪身只留弹匣井套，鼓体 + 输弹塔由
+		# ash12_drum_detached 另建、挂换弹动画节点；预览/探针/静态工厂照常整枪
+		_ar_ash12_drum(mats, mag,
+				ASH12_DRUM_WELL if bool(mats.get("_ash12_drum_detached", false)) else ASH12_DRUM_FULL)
 		_ar_ash12_cyclone(mats, root)
 
 
@@ -2418,7 +2427,18 @@ static func _ar_ash12(mats: Dictionary, root: Node3D) -> void:
 ##   包住，塔体从井底一通到鼓体，去掉白箍，正面出一道亮钢卡笋——井口到鼓是一整件
 ## - 上弦摇柄保留「转轴座对准轮毂中心 + 过中心双臂 + 加粗柄头」（汤普森 C 鼓背面
 ##   上弦扳手的读法）
-static func _ar_ash12_drum(mats: Dictionary, mag: Node3D) -> void:
+## 弹鼓件的三种建法（_ar_ash12_drum 的 part）：
+##   FULL = 弹匣井套 + 输弹塔 + 鼓体（整枪：预览/探针/静态工厂都走这个）
+##   WELL = 只建井套（局内「可拆弹鼓」的枪身——井套包的是枪身原厂弹匣井，换弹时
+##          留在枪上；输弹塔 + 鼓体由 ash12_drum_detached 另建挂换弹动画节点）
+##   ASSY = 只建输弹塔 + 鼓体（可拆弹鼓装配件）
+const ASH12_DRUM_FULL := 0
+const ASH12_DRUM_WELL := 1
+const ASH12_DRUM_ASSY := 2
+
+
+## part 见 ASH12_DRUM_* 三态注释；三种建法共用下面这一份坐标
+static func _ar_ash12_drum(mats: Dictionary, mag: Node3D, part := ASH12_DRUM_FULL) -> void:
 	var drs: StandardMaterial3D = mats["drumsteel"]   # 深灰钢（鼓腰/井套/输弹塔/凸台）
 	var drf: StandardMaterial3D = mats["drumface"]    # 中灰钢鼓面（比鼓体亮一档）
 	var cyc: StandardMaterial3D = mats["cycsteel"]    # 钛白亮钢（轮缘/螺栓头/轮毂盖/卡笋）
@@ -2426,8 +2446,11 @@ static func _ar_ash12_drum(mats: Dictionary, mag: Node3D) -> void:
 	var rec: StandardMaterial3D = mats["dark"]        # 近黑（沉孔/圆孔/铆钉/摇柄头/一字槽）
 	# 弹匣井套：包住原厂弹匣井（枪身局部 y -0.092..-0.012 = 容器局部 -0.034..+0.046），
 	# 每边大 2mm；上段藏进机匣、下段露出——井口到塔之间不再有一截黑段
-	GUN_LIB.chamfer_box(mag, drs, Vector3(0.062, 0.084, 0.102),
-			Vector3(0, 0.006, 0), Vector3.ZERO, 0.0025, 6)
+	if part != ASH12_DRUM_ASSY:
+		GUN_LIB.chamfer_box(mag, drs, Vector3(0.062, 0.084, 0.102),
+				Vector3(0, 0.006, 0), Vector3.ZERO, 0.0025, 6)
+	if part == ASH12_DRUM_WELL:
+		return
 	# 输弹塔：井底（容器局部 y -0.034）向下探到鼓顶（-0.0835）以下——井底到鼓顶露出
 	# 45.9mm；比井套每边内缩 4mm，读成同一件的收细段
 	GUN_LIB.chamfer_box(mag, drs, Vector3(0.054, 0.080, 0.094),
@@ -2536,6 +2559,22 @@ static func _ar_ash12_drum(mats: Dictionary, mag: Node3D) -> void:
 	# 左侧轮毂盖：一字槽（上弦备用口——对称面不装摇柄，读「盖」）
 	GUN_LIB.chamfer_box(drum, rec, Vector3(0.0015, 0.014, 0.003),
 			Vector3(-0.0615, 0, 0), Vector3.ZERO, 0.0003, 1)
+
+
+## 可拆弹鼓装配件（2026-12-21 主会话复核补修）：局内换弹动画节点下挂的弹鼓整体
+## ——鼓体 + 输弹塔/喉口/卡笋/过渡座（不含弹匣井套，见 ASH12_DRUM_ASSY）。
+## 节点原点与容器 mag_ash12 同位（件坐标与 _ar_ash12_drum 同一份代码，不存在两套
+## 数值），挂载变换由 hd_guns._attach_drum_assy 负责；静置位必须与「烤进枪身」时
+## 逐值相同（回归锁两态包围盒）。
+## 为什么拆：_build_gun_visual 把全枪零件 merge 成单一 unibody 网格，鼓烤在枪身里
+## 就只能是「换弹全程鼓留在枪上、掉一个方盒替身」——全册「枪身建模弹匣」的既有
+## 口径（k437 先例），鼓体积大所以观感最差。拆成独立件挂动画匣节点后，换弹的
+## 「脱手隐去 → 世界空间掉落鼓形替身 → 新鼓自下滑入归位」全程跟手
+static func ash12_drum_detached(mats: Dictionary) -> Node3D:
+	var assy := Node3D.new()
+	assy.name = "ash12_drum_assy"
+	_ar_ash12_drum(mats, assy, ASH12_DRUM_ASSY)
+	return assy
 
 
 ## ASH-12 旋风导气套件·强化高速旋风导气件（2026-12-21 造型件；_ar_ash12 的 cyclone

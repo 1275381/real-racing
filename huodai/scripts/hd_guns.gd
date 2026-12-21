@@ -453,6 +453,8 @@ var _aiming := false
 var _ads := 0.0
 var _reload_off := Vector3.ZERO     # 换弹动画的枪体偏移/倾斜
 var _reload_rot := Vector3.ZERO
+var _falling_box: BoxMesh            # 掉落替身基准盒网格（非弹鼓枪；_drop_mag 每次按枪换回）
+var _drum_fall: CylinderMesh         # 可拆弹鼓的鼓形掉落替身（惰性建一次，见 _drum_fall_mesh）
 var _falling_mag: MeshInstance3D    # 掉落弹匣替身（主世界空间——落地后要与地面交互，留在主世界；queue_free 惰性重建）
 var _belt_slide: Node3D             # 弹链滑动条（合体后追加的独立链节组，随 holder 重建）
 var _engine: Node3D                 # 引擎组（极光魅影皮肤专属——合体后追加的独立
@@ -3871,7 +3873,10 @@ func _mount_slot(slot: String) -> void:
 	# swap_stock=专属托改模（2026-11-27 疾光魅影）：主链读 provider 决定原托
 	# 让位（大厅预览链 build_preview 不传——预览不带皮肤换模件，与引擎组/
 	# 钻石件不入预览的先例一致）
-	var gun := _build_gun_visual(gid, _stock_skin_on(gid))
+	# 可拆弹鼓（2026-12-21）：ASH-12 旋风导气套件的局内枪架——枪身不烤弹鼓，
+	# 弹鼓整体挂到下面的动画匣节点下随换弹动画走（见 _attach_drum_assy）
+	var drum_detached := gid == "ash12" and _m14_mod("cyclone")
+	var gun := _build_gun_visual(gid, _stock_skin_on(gid), drum_detached)
 	gun.set_meta("gun_id", gid)
 	var sup := _sup_on(gid)
 	var holder := Node3D.new()
@@ -3905,6 +3910,7 @@ func _mount_slot(slot: String) -> void:
 		mag_pos = ov["pos"]
 	if ov.has("show"):
 		show_mag = bool(ov["show"])
+	var mag_base := mag_pos   # 未加持枪平移的表值（可拆弹鼓算挂载变换要用）
 	mag_pos += hold_off   # 持枪平移随动：静置真匣/换弹手锚与平移后的弹匣井对齐
 	var mag_box := BoxMesh.new()
 	mag_box.size = mag_size
@@ -3925,6 +3931,10 @@ func _mount_slot(slot: String) -> void:
 	mag.position = mag_pos
 	holder.add_child(mag)
 	mag.visible = show_mag
+	if drum_detached:
+		_attach_drum_assy(mag, mag_base)
+		show_mag = true   # 通用方块已退场，visible 开关从此管弹鼓装配件
+		mag.visible = true
 	# 枪口火光：小发光片 + 瞬时点光
 	var fm := SphereMesh.new()
 	fm.radius = 0.045
@@ -4015,6 +4025,7 @@ func _mount_slot(slot: String) -> void:
 	var diamond := _mount_diamond(gun, gid)
 	var g_pack := {"id": gid, "holder": holder, "mag": mag, "show_mag": show_mag,
 			"mag_pos": mag_pos, "mag_size": mag_size, "sup": sup,
+			"drum_detached": drum_detached,
 			"muzzle_off": muzzle,
 			"flash": flash, "flash_env": flash_env, "flash_mesh": flash_mesh,
 			"top": top, "cx": cx}
@@ -4104,7 +4115,7 @@ func _mag_override(gid: String) -> Dictionary:
 ## swap_stock=专属托改模开关（2026-11-27 疾光魅影：仅 _mount_slot 主链传
 ## _stock_skin_on(gid)——大厅预览/缩略图链 build_preview 缺省 false，原托
 ## 照常在位，与引擎组/钻石件不入预览的先例一致）
-func _build_gun_visual(gun_id: String, swap_stock := false) -> Node3D:
+func _build_gun_visual(gun_id: String, swap_stock := false, drum_detached := false) -> Node3D:
 	var root: Node3D
 	if gun_id == "knife":
 		root = _finish_gun(_knife_build(), gun_id, Vector3(0.06, 0.02, -0.18))
@@ -4112,7 +4123,8 @@ func _build_gun_visual(gun_id: String, swap_stock := false) -> Node3D:
 		root = _finish_gun(_smg_build(gun_id), gun_id,
 				_smg_scope_anchor(gun_id))
 	elif _ar_has(gun_id):
-		root = _finish_gun(_ar_build(gun_id), gun_id,
+		# drum_detached 只对 ash12+cyclone 生效（_mount_slot 传入；见 _ar_build_ex）
+		root = _finish_gun(_ar_build_ex(gun_id, drum_detached), gun_id,
 				_ar_scope_anchor(gun_id))
 	elif _lmg_has(gun_id):
 		root = _finish_gun(_lmg_build(gun_id), gun_id,
@@ -4635,11 +4647,56 @@ func _drop_mag() -> void:
 		_falling_mag.global_position = player.cam.to_global(Vector3(0.02, -0.16, -0.3))
 	# 相机 -Z = 枪口方向（basis.z 朝身后，取负才是前抛）
 	_falling_vel = -player.cam.global_transform.basis.z * 0.8 + Vector3(0, -0.4, 0)
-	# 掉落匣替身按该枪真实弹匣尺寸近似缩放（基准盒 0.055×0.17×0.09）
-	_mag_scale = Vector3(mag_size.x / 0.055, mag_size.y / 0.17, mag_size.z / 0.09)
+	if not g.is_empty() and bool(g.get("drum_detached", false)):
+		# 可拆弹鼓（2026-12-21）：替身换鼓形——鼓轴沿枪身横向（随相机偏航，翻滚读成
+		# 「圆盘滚落」），按真实尺寸不缩放；同一颗替身 4s 内可能被下一把枪复用，
+		# 所以两个分支都显式写回网格
+		_falling_mag.mesh = _drum_fall_mesh()
+		_falling_mag.rotation_degrees = Vector3(0.0, player.cam.global_rotation_degrees.y, 90.0)
+		_mag_scale = Vector3.ONE
+	else:
+		_falling_mag.mesh = _falling_box
+		# 掉落匣替身按该枪真实弹匣尺寸近似缩放（基准盒 0.055×0.17×0.09）
+		_mag_scale = Vector3(mag_size.x / 0.055, mag_size.y / 0.17, mag_size.z / 0.09)
 	_falling_mag.scale = _mag_scale
 	_falling_mag.visible = true
 	_mag_landed = false
+
+
+## 可拆弹鼓的掉落替身网格：鼓体外形（轮缘外径 0.169 × 厚 0.138，_ar_mag_of 的 size
+## 同值）的短圆柱，中灰钢色读「亮轮缘圆盘」；基准盒是主世界米制原值，这里同口径
+## 不随枪架缩放
+func _drum_fall_mesh() -> CylinderMesh:
+	if _drum_fall == null:
+		_drum_fall = CylinderMesh.new()
+		_drum_fall.top_radius = 0.0845
+		_drum_fall.bottom_radius = 0.0845
+		_drum_fall.height = 0.138
+		_drum_fall.radial_segments = 28
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.46, 0.49, 0.53)
+		mat.metallic = 0.35
+		mat.roughness = 0.5
+		_drum_fall.material = mat
+	return _drum_fall
+
+
+## 可拆弹鼓装配件挂到动画匣节点下（_mount_slot 的 drum_detached 分支，2026-12-21）：
+## 装配件由 AR_LIB.ash12_drum_detached 按容器 mag_ash12 局部坐标建（鼓体 + 输弹塔），
+## 先照整枪同款 merge_unibody 合成单网格（材质克隆关深度测试——vm 世界契约一致），
+## 再算挂载变换——容器局部点 c 的枪架局部 = (c + ASH12_MAG_POS + Δ)×GUN_SCALE
+## （枪身根缩放 GUN_SCALE、子件出厂平移 Δ），动画匣节点静置在「表值 pos +
+## Δ×GUN_SCALE」，两者相减 Δ 抵消：装配件位置 = ASH12_MAG_POS×GUN_SCALE − 表值
+## pos，缩放 GUN_SCALE。回归锁「装配件相对枪身根的包围盒 == 静态工厂烤进枪身的
+## 弹鼓」。之后 update() 里的 mag.visible / mag.position 照旧驱动：0.25~0.55 隐去
+## （世界空间掉鼓形替身）、0.55~0.85 自下滑入归位、换弹手沿 mag.to_global 链跟随
+func _attach_drum_assy(mag: MeshInstance3D, mag_base: Vector3) -> void:
+	var assy: Node3D = AR_LIB.ash12_drum_detached(_ar_mats())
+	GUN_LIB.merge_unibody(assy)
+	assy.transform = Transform3D(Basis.from_scale(Vector3.ONE * GUN_SCALE),
+			AR_LIB.ASH12_MAG_POS * GUN_SCALE - mag_base)
+	mag.add_child(assy)
+	mag.mesh = null   # 通用动画匣方块退场（节点留作换弹手锚 + 动画驱动件）
 
 
 ## 掉落弹匣替身：queue_free 后惰性重建（每次换弹一颗，不常驻浪费）
@@ -4651,6 +4708,7 @@ func _ensure_falling_mag() -> void:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.16, 0.18, 0.22)
 	box.material = mat
+	_falling_box = box
 	_falling_mag = MeshInstance3D.new()
 	_falling_mag.mesh = box
 	_falling_mag.visible = false
@@ -6465,6 +6523,13 @@ static func _ar_has(id: String) -> bool:
 ## 本签名逐字不动（_build_gun_visual / test_huodai 顶点红线断言都走此处），
 ## 材质仍由 _ar_mats 传参注入（新文件零材质创建）
 static func _ar_build(id: String) -> Node3D:
+	return _ar_build_ex(id, false)
+
+
+## _ar_build 的带参版（2026-12-21）：drum_detached = ASH-12 旋风导气套件的局内枪架
+## 走「可拆弹鼓」——枪身只留弹匣井套，弹鼓整体由 _mount_slot 另建挂换弹动画节点
+## （见 _attach_drum_assy）。其余枪/路径恒 false，_ar_build 的签名与行为逐字不变
+static func _ar_build_ex(id: String, drum_detached := false) -> Node3D:
 	var bl := _bl_gun(id)
 	if bl != null:
 		return bl
@@ -6479,12 +6544,13 @@ static func _ar_build(id: String) -> Node3D:
 		}
 	elif id == "ash12":
 		# ASH-12 旋风导气（2026-12-20 用户定案）：同一通道——解锁态 = 环境变量含
-		# cyclone（与现有五个配件 id 互不为子串，contains 判定安全）。键名两个都给：
-		# _m14_mods 与 M14 件同形（任务书桥接口径），_ash12_mods 是本枪专名（评审
-		# 方案口径）——枪匠 _ar_ash12 读哪个都拿得到，造型定稿后可收成一个
+		# cyclone（与现有五个配件 id 互不为子串，contains 判定安全）。枪匠 _ar_ash12
+		# 只读 _ash12_mods（本枪专名键；2026-12-21 造型定稿后收成一个，不再给
+		# _m14_mods 同形键）
 		var on_cy := OS.get_environment("HD_M14_MODS").contains("cyclone")
-		mats["_m14_mods"] = {"cyclone": on_cy}
 		mats["_ash12_mods"] = {"cyclone": on_cy}
+		if on_cy and drum_detached:
+			mats["_ash12_drum_detached"] = true
 	return AR_LIB.build(id, mats)
 
 
