@@ -25,7 +25,7 @@
 #         1200rpm·伤害 56 不变·60 发弹鼓·换弹 3.1s·后坐 ≈42.5%·同枪重挂枪模
 #         + 造型件（2026-12-21）：ash12_cyclone_gas/ash12_drum 命名节点装=在·卸=无、
 #         弹鼓比例/导气件让位/弹鼓换弹手锚、原厂手锚字面量不变；外观验收 R2 追加
-#         鼓心 (y -0.226, z 0.232)、腰射位偏移 KIT_HIP_OFF 与腰射转角 KIT_HIP_ROT（静态 + 运行时口径）
+#         鼓心正对井心 (y -0.1785, z 0.20)（2026-12-21 用户定案：颈不加长、鼓贴弹匣井）、腰射位偏移 KIT_HIP_OFF 与腰射转角 KIT_HIP_ROT（静态 + 运行时口径）
 #         + M14 扩容匣护栏（进场装填/换弹加时/换弹进度共用分支不被改坏）
 # 运行：cd huodai && /Applications/Godot.app/Contents/MacOS/Godot --headless --path . -s scripts/test_huodai.gd
 #      （以 huodai/ 为工作目录跑 -s scripts/test_huodai.gd；仓库根视角旧路径 -s huodai/test_huodai.gd 已废）
@@ -4262,9 +4262,10 @@ func _run() -> void:
 	# 卸 = 两个节点都找不到而 mag_ash12 仍在。
 	# 比例锁（用户「弹鼓注意建模好比例」落成数字，依据见 hd_gun_ar.gd
 	# _ar_ash12_drum 头注）：鼓体包络 轮缘外径 0.169（盘面 0.165）× 厚 ≥0.102、
-	# 鼓心 (y -0.226, z 0.232)（井心 0.20 后移 32mm——2026-12-21 独立终审：握把底盖
-	# 到鼓沿留背景缝，工厂坐标量得握把—鼓沿最小间隙 0.0633）、鼓底 y -0.315~-0.30
-	# （比原厂匣底 -0.234 垂）。
+	# 鼓心 (y -0.1785, z 0.20)——正对井心（2026-12-21 用户定案「弹匣颈不加长，弹鼓
+	# 直接放到弹匣井」：鼓顶 y -0.094 切井套底，中间只有 18mm 短颈座；独立终审那版
+	# 「鼓吊在输弹塔后下方 (0,-0.226,0.232)」已撤）、鼓底 y -0.268~-0.258（比原厂
+	# 匣底 -0.234 垂 2.9cm）；握把底盖后角 (y -0.116, z 0.134) 到鼓心 ≥ 轮缘 + 4mm。
 	# 让位锁（见 _ar_ash12_cyclone 头注）：导气件全件低于顶轨轨基底面 0.0815（自然
 	# 低于前准星座底 0.0995 与全枪包围盒顶 0.1365——超过则装件后 ADS 整枪下移）、
 	# 前缘不越过制退器根部锁环前缘 -0.505、枪口最前端 -0.6592 不变。
@@ -4306,15 +4307,18 @@ func _run() -> void:
 		var cy_da: AABB = HDGuns._aabb_in(cy_drum, cy_rk)
 		var cy_ga: AABB = HDGuns._aabb_in(cy_gas, cy_rk)
 		var cy_root_a: AABB = HDGuns._aabb_in(cy_rk, cy_rk)
-		check("弹鼓比例：轮缘外径 0.169 · 厚 ≥0.102 · 鼓心 (y -0.226, z 0.232)（井心后移 32mm）· 鼓底 -0.315~-0.30",
+		var cy_gc: Vector2 = Vector2(cy_da.get_center().y - (-0.116), cy_da.get_center().z - 0.134)
+		check("弹鼓比例：轮缘外径 0.169 · 厚 ≥0.102 · 鼓心正对井心 (y -0.1785, z 0.20) · 鼓顶切井套底 -0.094（颈不加长）· 鼓底 -0.268~-0.258 · 握把间隙 ≥ 4mm",
 			absf(cy_da.size.y - 0.169) < 0.004 and absf(cy_da.size.z - 0.169) < 0.004
 				and cy_da.size.x >= 0.102
-				and absf(cy_da.get_center().y - (-0.226)) < 0.004
-				and absf(cy_da.get_center().z - 0.232) < 0.002
-				and cy_da.position.y > -0.315 and cy_da.position.y < -0.30,
-			"size=%.4f,%.4f,%.4f center_y=%.4f center_z=%.4f bottom=%.4f" % [
+				and absf(cy_da.get_center().y - (-0.1785)) < 0.002
+				and absf(cy_da.get_center().z - 0.200) < 0.002
+				and absf(cy_da.end.y - (-0.094)) < 0.0015
+				and cy_da.position.y > -0.268 and cy_da.position.y < -0.258
+				and cy_gc.length() >= 0.0845 + 0.004,
+			"size=%.4f,%.4f,%.4f center=(%.4f,%.4f) top=%.4f bottom=%.4f grip_gap=%.4f" % [
 			cy_da.size.x, cy_da.size.y, cy_da.size.z, cy_da.get_center().y,
-			cy_da.get_center().z, cy_da.position.y])
+			cy_da.get_center().z, cy_da.end.y, cy_da.position.y, cy_gc.length() - 0.0845])
 		check("导气件让位：全件低于轨基底面 0.0815 · 前缘不越制退器锁环 -0.505 · 枪口最前端不变",
 			cy_ga.end.y <= 0.0815 and cy_ga.position.z >= -0.503
 				and absf(cy_root_a.position.z - (-0.6592)) < 0.0005
@@ -4353,7 +4357,7 @@ func _run() -> void:
 			str(cy_mpos_rt), str(cy_mp + cy_dl * HDGuns.GUN_SCALE)])
 		# 可拆弹鼓（2026-12-21 主会话复核补修）：局内枪架的枪身不烤弹鼓——全枪零件
 		# merge_unibody 之后鼓烤进枪身就只能「换弹全程鼓留在枪上、掉一个方盒」；现在
-		# 枪身只留井套，弹鼓装配件（输弹塔 + 鼓体）挂在动画匣节点下随换弹动画走。
+		# 枪身只留井套，弹鼓装配件（颈座 + 鼓体）挂在动画匣节点下随换弹动画走。
 		# 锁四件事：① 拆分不丢不重——整枪（烤鼓）顶点 − 整枪（只井套）顶点 == 装配件
 		# 顶点；② 在场枪身顶点 == 只井套整枪；③ 装配件静置位 == 烤进枪身位（相对枪身根
 		# 的包围盒 == 静态 ash12_drum 包围盒 + Δ，枪身子件出厂平移）；④ 换弹中段
@@ -4365,7 +4369,7 @@ func _run() -> void:
 		var cy_full_v: int = _mesh_verts(cy_full)
 		var cy_well_v: int = _mesh_verts(cy_well)
 		var cy_assy_v: int = _mesh_verts(cy_assy_s)
-		# 装配件在容器局部坐标里的包围盒（输弹塔顶..鼓底）——局内静置位的期望值由它
+		# 装配件在容器局部坐标里的包围盒（颈座顶..鼓底）——局内静置位的期望值由它
 		# 推导：容器局部点在枪身根帧 = 自身 + 容器原点 + Δ（枪身子件出厂平移）
 		var cy_assy_a: AABB = HDGuns._aabb_in(cy_assy_s, cy_assy_s)
 		cy_full.free()
@@ -4451,9 +4455,9 @@ func _run() -> void:
 	var cy_ro: Vector3 = HDGuns._hip_rot("m4a1")
 	var cy_hoff: Vector3 = HDGuns.KIT_HIP_OFF["ash12"] as Vector3
 	var cy_roff: Vector3 = HDGuns.KIT_HIP_ROT["ash12"] as Vector3
-	check("腰射位偏移静态口径：ash12+cyclone = KIT_HIP_OFF · 卸=零 · 表外的枪恒零",
+	check("腰射位偏移静态口径：ash12+cyclone = KIT_HIP_OFF（抬 2~8cm）· 卸=零 · 表外的枪恒零",
 		cy_hk == cy_hoff and cy_h0 == Vector3.ZERO and cy_ho == Vector3.ZERO
-			and cy_hoff.y >= 0.03 and cy_hoff.y <= 0.08,
+			and cy_hoff.y >= 0.02 and cy_hoff.y <= 0.08,   # 下限别贴表值：Vector3 分量是 32 位浮点，0.03 存成 0.0299999
 		"kit=%s stock=%s m4a1=%s" % [str(cy_hk), str(cy_h0), str(cy_ho)])
 	check("腰射转角静态口径：ash12+cyclone = KIT_HIP_ROT（只偏航、内撇 ≤15°）· 卸=零 · 表外的枪恒零",
 		cy_rk_r == cy_roff and cy_r0r == Vector3.ZERO and cy_ro == Vector3.ZERO
