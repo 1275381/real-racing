@@ -2355,22 +2355,319 @@ static func _ar_ash12(mats: Dictionary, root: Node3D) -> void:
 	# ⑥ 20 发大容量弧形（略弯）盒式弹匣（12.7×55 直筒大弹：独立命名节点
 	#    mag_ash12 + curved_mag 三段 7° 微弧弧向前 + 两面横肋×2；动画匣
 	#    show:false 照 k437「匣形由枪身件表达」先例，见 _ar_mag_of）
+	# 专属配件「强化高速旋风导气」（2026-12-20 用户定案，id cyclone；解锁态由
+	# hd_guns._ar_build 把 HD_M14_MODS 环境变量解析进 mats["_ash12_mods"]，缺省 =
+	# 原版）：装上后 20 发弧匣自动换 60 发弹鼓（容器节点名 mag_ash12 不变——换弹
+	# 手锚/掉匣替身走 _ar_mag_of 的 pos/size，不按子件名找；弹鼓主体另立命名节点
+	# ash12_drum）+ 护木前端落旋风导气件（命名节点 ash12_cyclone_gas）。原厂分支
+	# 一行不进：改码前后 probe_stock_fp 指纹逐字相同
 	var mag := Node3D.new()
 	mag.name = "mag_ash12"
 	mag.position = Vector3(0, -0.058, 0.20)
 	root.add_child(mag)
-	GUN_LIB.curved_mag(mag, ply, Vector3(0.054, 0.155, 0.102), 7.0, 3, 3)
-	# ⑥ 两面横向肋条×2（随匣弧逐段转角 0/7°——肋条比匣身宽 4mm 两面同时
-	#    出肋，黑聚合物同色靠几何凸起读影；步进/弧向逐段复刻 curved_mag
-	#    的段心算法，k416/k437 匣肋同法）
-	var cm_step := 0.155 / 3.0
-	var cm_c := Vector3(0, -cm_step * 0.5, 0)
-	for i in 2:
-		if i > 0:
-			var ra := deg_to_rad(7.0 * (float(i) - 0.5))
-			cm_c += Vector3(0.0, -cos(ra), -sin(ra)) * cm_step
-		GUN_LIB.chamfer_box(mag, ply, Vector3(0.058, 0.007, 0.106),
-				cm_c, Vector3(7.0 * float(i), 0, 0), 0.0008, 2)
+	var mods: Dictionary = mats.get("_ash12_mods", {})
+	var kit := bool(mods.get("cyclone", false))
+	if not kit:
+		GUN_LIB.curved_mag(mag, ply, Vector3(0.054, 0.155, 0.102), 7.0, 3, 3)
+		# ⑥ 两面横向肋条×2（随匣弧逐段转角 0/7°——肋条比匣身宽 4mm 两面同时
+		#    出肋，黑聚合物同色靠几何凸起读影；步进/弧向逐段复刻 curved_mag
+		#    的段心算法，k416/k437 匣肋同法）
+		var cm_step := 0.155 / 3.0
+		var cm_c := Vector3(0, -cm_step * 0.5, 0)
+		for i in 2:
+			if i > 0:
+				var ra := deg_to_rad(7.0 * (float(i) - 0.5))
+				cm_c += Vector3(0.0, -cos(ra), -sin(ra)) * cm_step
+			GUN_LIB.chamfer_box(mag, ply, Vector3(0.058, 0.007, 0.106),
+					cm_c, Vector3(7.0 * float(i), 0, 0), 0.0008, 2)
+	else:
+		_ar_ash12_drum(mats, mag)
+		_ar_ash12_cyclone(mats, root)
+
+
+## ASH-12 旋风导气套件·60 发弹鼓（2026-12-21 造型件；_ar_ash12 的 cyclone 解锁分支
+## 调用，容器节点 mag_ash12 原点 = 枪身局部 (0,-0.058,0.20)，下列坐标都是容器局部）。
+## 比例依据（先算再建；工程比例尺 1 模型尺 = 927mm，见 _ar_ash12 头注 1020mm）：
+## - 弹药 12.7×55mm：PS-12 重弹全弹长 73mm、壳底径 14.86mm（英文维基信息框）——鼓厚
+##   只需容纳 73mm 弹，取 0.102（94.6mm）与原厂 20 发匣深度齐平；
+## - 60 发单层盘绕、弹轴平行鼓轴：每发占节距 p≈16mm 方格，r60 = √(r0²+60·p²/π)，
+##   轮毂半径 r0 = 30mm → 外径 158mm；RPD 100 发鼓（商品页直径 160mm、装 7.62×39）
+##   按面积 ∝ N·p² 等比换算到 60 发 12.7×55 → 151~156mm——两者同量级，取外径
+##   0.165（153mm）；
+## - 落位（2026-12-21 独立终审改）：鼓轴沿枪身横向 X，鼓心枪身局部 (0,-0.226,0.232)
+##   = 容器局部 (0,-0.168,0.032)。终审判「鼓朝握把一侧的上半圆伸到握把正下方，握把
+##   底盖到鼓沿只剩 4px（≈4mm）发丝缝，握把像坐在鼓上、小指掌根没处放」——握把底盖
+##   后端在 (y -0.116, z 0.134)，上一版鼓心 (0,-0.210,0.188) 时间隙 0.024；本版后移
+##   44mm + 下移 16mm，间隙 0.063。鼓心比井心 0.20 偏后 32mm——鼓吊在输弹塔后下
+##   方（RPD 鼓同款读法，握把下方让空）；鼓顶 y -0.1415、鼓底 y -0.3105（比原厂匣底
+##   -0.234 垂 7.6cm）、前缘 z 0.1475、后缘 z 0.3165，与握把/扳机护圈/枪托不穿插。
+## 为什么这样做形：三角洲没有 ASH-12 弹鼓（现实 ASh-12.7 也只有 10/20 发盒匣），本件
+## 是工程原创。第二轮验收判「6 辐条 + 12 减重孔 + 分段蓝环」读成汽车轮毂盖，改照
+## 真实弹鼓的读法（RPD 鼓盖同心压筋 / DP 弹盘一圈小孔 / 鼓身卷制铆钉 / 汤普森鼓
+## 背面上弦扳手 / 三角洲 M14 50 发鼓图标「圆盘 + 中央轮毂 + 输弹塔」）：鼓面不出
+## 辐条；鼓体做「外圈薄盘 + 中段收腰」并在腰上出一道蓝带 + 两排铆钉，压掉「罐头/
+## 卷盘」感。
+## 独立终审（2026-12-21，没看过前几轮）再改三处：
+## - 鼓面「一整块平圆盘 + 纯黑圆点，远看像平圆盘」：凸起轮鼓由 0.27 鼓径放大到 0.45
+##   （两级台阶凸台 r 0.038→0.030 + 顶面一圈圆孔×8，借三角洲 M14 50 发鼓图标「凸起
+##   齿状轮鼓约占直径一半」）；外圈黑点改成「凸台环 + 沉孔 + 亮钢螺栓头」×9（下半
+##   90° 留给容量刻字）；鼓面另立 drumface（比鼓体 drumsteel 提亮一档——侧视图里
+##   鼓面亮度曾与背景墙一样）
+## - 输弹塔「黑段 + 白箍 + 银段三截，像原匣没拆干净」：那截黑段是原厂弹匣井本身
+##   （枪身件 rec 0.058×0.080×0.098 @ (0,-0.052,0.20)），用银色井套（每边大 2mm）
+##   包住，塔体从井底一通到鼓体，去掉白箍，正面出一道亮钢卡笋——井口到鼓是一整件
+## - 上弦摇柄保留「转轴座对准轮毂中心 + 过中心双臂 + 加粗柄头」（汤普森 C 鼓背面
+##   上弦扳手的读法）
+static func _ar_ash12_drum(mats: Dictionary, mag: Node3D) -> void:
+	var drs: StandardMaterial3D = mats["drumsteel"]   # 深灰钢（鼓腰/井套/输弹塔/凸台）
+	var drf: StandardMaterial3D = mats["drumface"]    # 中灰钢鼓面（比鼓体亮一档）
+	var cyc: StandardMaterial3D = mats["cycsteel"]    # 钛白亮钢（轮缘/螺栓头/轮毂盖/卡笋）
+	var blu: StandardMaterial3D = mats["cycblue"]     # 套件强调蓝（轮毂蓝环 + 鼓腰蓝带）
+	var rec: StandardMaterial3D = mats["dark"]        # 近黑（沉孔/圆孔/铆钉/摇柄头/一字槽）
+	# 弹匣井套：包住原厂弹匣井（枪身局部 y -0.092..-0.012 = 容器局部 -0.034..+0.046），
+	# 每边大 2mm；上段藏进机匣、下段露出——井口到塔之间不再有一截黑段
+	GUN_LIB.chamfer_box(mag, drs, Vector3(0.062, 0.084, 0.102),
+			Vector3(0, 0.006, 0), Vector3.ZERO, 0.0025, 6)
+	# 输弹塔：井底（容器局部 y -0.034）向下探到鼓顶（-0.0835）以下——井底到鼓顶露出
+	# 45.9mm；比井套每边内缩 4mm，读成同一件的收细段
+	GUN_LIB.chamfer_box(mag, drs, Vector3(0.054, 0.080, 0.094),
+			Vector3(0, -0.070, 0.001), Vector3.ZERO, 0.002, 6)
+	# 喉口（2026-12-21 鼓心后移 32mm 后补）：鼓顶是弧的，塔前缘（z 0.154）处鼓面还在
+	# y -0.198，塔底到鼓面空 30mm——塔底接一段喉口把塔送进鼓体：正面向后让 10mm、
+	# 下探到 y -0.206（前下角到鼓轴 0.0715 < 鼓腰半径 0.078，不露边），侧面比塔体
+	# 内缩 0.3mm 免共面闪烁
+	GUN_LIB.chamfer_box(mag, drs, Vector3(0.0534, 0.038, 0.0836),
+			Vector3(0, -0.127, 0.0058), Vector3.ZERO, 0.002, 6)
+	# 卡笋（塔正面一道亮钢横舌——读「卡笋/锁扣」）
+	GUN_LIB.chamfer_box(mag, cyc, Vector3(0.022, 0.009, 0.005),
+			Vector3(0, -0.052, -0.0475), Vector3.ZERO, 0.001, 3)
+	# 塔侧螺栓×2
+	for sx in [-1.0, 1.0]:
+		GUN_LIB.barrel(mag, rec, 0.002, 0.005, Vector3(0.0275 * float(sx), -0.084, 0.022),
+				Vector3(0, 0, 90), 0, 10)
+	# 颈-鼓过渡座：比颈宽一圈的唇口，包住鼓顶接缝（鼓面是弧的，座的前后缘都落在
+	# 鼓顶以下，不悬空）。座只盖鼓顶 ±40mm：鼓腰蓝带是整圈，绕过鼓顶的两小段在座
+	# 前后自然露出，属环带本相，不另遮
+	GUN_LIB.chamfer_box(mag, drs, Vector3(0.060, 0.014, 0.080),
+			Vector3(0, -0.090, 0.008), Vector3.ZERO, 0.002, 6)
+	# 弹鼓主体：命名节点 ash12_drum 原点 = 鼓轴心（容器局部 (0,-0.168,0.032) =
+	# 枪身局部 (0,-0.226,0.232)），下列坐标都以鼓心为原点、鼓轴沿 X
+	var drum := Node3D.new()
+	drum.name = "ash12_drum"
+	drum.position = Vector3(0, -0.168, 0.032)
+	mag.add_child(drum)
+	# 鼓体「外圈薄盘 + 中段收腰」：两端外径 0.165 的薄盘各 13mm + 中段外径 0.156
+	# 的收腰筒 78mm，总厚 0.102
+	GUN_LIB.barrel(drum, drs, 0.078, 0.156, Vector3.ZERO, Vector3(0, 0, 90), 0, 64)
+	for sx in [-1.0, 1.0]:
+		var hx := float(sx)
+		# 外侧薄盘 = 鼓面（中灰钢）
+		GUN_LIB.barrel(drum, drf, 0.013, 0.165, Vector3(0.0445 * hx, 0, 0),
+				Vector3(0, 0, 90), 0, 64)
+		# 轮缘亮环（两端卷边——靠亮轮缘在暗场景勾出「圆盘」轮廓）
+		GUN_LIB.torus_ring(drum, cyc, 0.0795, 0.0845,
+				Vector3(0.0505 * hx, 0, 0), Vector3(0, 0, 90), 48, 12)
+		# 同心压筋×2（深灰细环落在中灰鼓面上 = 两道暗线，RPD 鼓盖冲压环筋的读法）
+		GUN_LIB.torus_ring(drum, drs, 0.0480, 0.0500,
+				Vector3(0.0515 * hx, 0, 0), Vector3(0, 0, 90), 48, 8)
+		GUN_LIB.torus_ring(drum, drs, 0.0700, 0.0720,
+				Vector3(0.0515 * hx, 0, 0), Vector3(0, 0, 90), 48, 8)
+		# 沉孔螺栓×9（r 0.061 一圈，下半 90° 留给容量刻字）：深灰凸台环 + 近黑沉孔
+		# + 探出的亮钢螺栓头——终审「外圈黑点改成有深度的沉孔/螺栓」
+		for bi in [0, 1, 2, 3, 4, 8, 9, 10, 11]:
+			var bp := deg_to_rad(30.0 * float(bi))
+			var by := 0.061 * cos(bp)
+			var bz := 0.061 * sin(bp)
+			GUN_LIB.torus_ring(drum, drs, 0.0052, 0.0078,
+					Vector3(0.0515 * hx, by, bz), Vector3(0, 0, 90), 16, 8)
+			GUN_LIB.barrel(drum, rec, 0.0025, 0.0104,
+					Vector3(0.0520 * hx, by, bz), Vector3(0, 0, 90), 0, 16)
+			GUN_LIB.barrel(drum, cyc, 0.0030, 0.0060,
+					Vector3(0.0535 * hx, by, bz), Vector3(0, 0, 90), 0, 10)
+		# 凸起轮鼓（直径 0.076 = 0.45 鼓径）：两级台阶凸台 r 0.038 → r 0.030
+		GUN_LIB.barrel(drum, drs, 0.004, 0.076, Vector3(0.0530 * hx, 0, 0),
+				Vector3(0, 0, 90), 0, 48)
+		GUN_LIB.barrel(drum, drs, 0.003, 0.060, Vector3(0.0565 * hx, 0, 0),
+				Vector3(0, 0, 90), 0, 40)
+		# 轮毂蓝环（轮鼓根部一整圈，与导气调节器蓝环同色——两件读成一套）
+		GUN_LIB.torus_ring(drum, blu, 0.0380, 0.0420,
+				Vector3(0.0520 * hx, 0, 0), Vector3(0, 0, 90), 40, 10)
+		# 轮鼓顶面一圈圆孔×8
+		for hi in 8:
+			var hp := deg_to_rad(45.0 * float(hi))
+			GUN_LIB.barrel(drum, rec, 0.002, 0.008,
+					Vector3(0.0585 * hx, 0.021 * cos(hp), 0.021 * sin(hp)),
+					Vector3(0, 0, 90), 0, 12)
+		# 轮毂盖（亮钢）
+		GUN_LIB.barrel(drum, cyc, 0.0035, 0.025, Vector3(0.05975 * hx, 0, 0),
+				Vector3(0, 0, 90), 0, 24)
+	# 鼓腰蓝带（鼓面蓝环在腰射机位是侧向看不见的——玩家眼睛到鼓的视线几乎贴着
+	#   鼓面；第二轮验收备选「蓝环/亮边放到上半圈」→ 收腰中段一道 8mm 蓝带，
+	#   腰射图里读成「亮轮缘-灰-蓝带-灰-亮轮缘」）
+	GUN_LIB.barrel(drum, blu, 0.008, 0.1575, Vector3.ZERO, Vector3(0, 0, 90), 0, 64)
+	# 鼓腰铆钉两排×16（卷制钢板接缝铆钉：径向朝外的近黑小柱，分列蓝带两侧，
+	#   3/4 机位沿腰读成两排点）
+	for i in 16:
+		if i == 0 or i == 14 or i == 15:	# 塔喉口占住的三个位（枪身局部 z 0.1765~0.232）
+			continue
+		var rv := deg_to_rad(22.5 * float(i))
+		for rx in [-0.026, 0.026]:
+			GUN_LIB.barrel(drum, rec, 0.003, 0.0044,
+					Vector3(rx, 0.0785 * cos(rv), 0.0785 * sin(rv)),
+					Vector3(22.5 * float(i), 0, 0), 0, 8)
+	# 容量刻字（左侧鼓面下半、压筋与蓝环之间：口径 + 弹数；Label3D 贴花照
+	#   GUN_LIB.mark_label——rot_y -90 = 左壁外正向，读向 +Z 在左侧视图里从枪口
+	#   指向枪托；对中靠节点原点）
+	var cap_lb: Label3D = GUN_LIB.mark_label(drum, "12.7×55\n60",
+			Vector3(-0.0516, -0.056, 0.0), Vector3(0, -90, 0), 0.00016,
+			Color(0.78, 0.81, 0.85))
+	cap_lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cap_lb.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	# 上弦摇柄（右侧轮毂盖上：转轴座对准轮毂中心 + 左右对称两根柄臂 + 加粗柄头
+	#   ——汤普森 C 鼓背面上弦扳手的读法；收在鼓盘轮廓内不外伸）
+	GUN_LIB.barrel(drum, cyc, 0.005, 0.022, Vector3(0.0625, 0, 0),
+			Vector3(0, 0, 90), 0, 24)
+	for ka in [-1.0, 1.0]:
+		var kz := float(ka)
+		GUN_LIB.chamfer_box(drum, cyc, Vector3(0.0045, 0.008, 0.026),
+				Vector3(0.0645, 0, 0.020 * kz), Vector3.ZERO, 0.001, 3)
+		GUN_LIB.barrel(drum, rec, 0.014, 0.015, Vector3(0.0705, 0, 0.034 * kz),
+				Vector3(0, 0, 90), 0, 16)
+	# 左侧轮毂盖：一字槽（上弦备用口——对称面不装摇柄，读「盖」）
+	GUN_LIB.chamfer_box(drum, rec, Vector3(0.0015, 0.014, 0.003),
+			Vector3(-0.0615, 0, 0), Vector3.ZERO, 0.0003, 1)
+
+
+## ASH-12 旋风导气套件·强化高速旋风导气件（2026-12-21 造型件；_ar_ash12 的 cyclone
+## 解锁分支调用，坐标都是枪身局部）。落位与让位：
+## - 调节器骑在护木前端与制退器之间的裸管段（z -0.505..-0.420，枪管轴 y 0.030）：
+##   z -0.5020..-0.4310，前缘与制退器根部锁环前缘 -0.505 留 3mm 不穿插；原螺纹环
+##   （z -0.470/-0.478/-0.486，半径 0.0145）藏进筒心（半径 0.024）；
+## - 独立终审（2026-12-21）「腰射图里导气件只余枪口一个蓝点、叶片看不见」→
+##   涡轮加大：前后法兰外径 0.054→0.064，叶片外缘探到外径 0.076（略超护木高
+##   0.070，法兰本身仍低于护木轮廓），两道蓝环管径 2mm→4~5mm；叶片顶 y 0.068、
+##   全件顶 0.0798 仍低于顶轨轨基底面 0.0815——装件后 ADS 摆位的 top 不变；
+## - 叶片两端分别插进前后法兰（终审「像叶片没装到位」）：弦长 0.065，z -0.4985..
+##   -0.4335；改成「径向剪切片」——叶片始终过枪管轴、只沿周向错开（斜角 26°），
+##   任意斜角都不互穿（绕自身径向轴旋转的叶片斜角大了会在筒心附近相交）；
+## - 集气座（z -0.445..-0.409，y 0.030..0.066）→ 亮钢多切面集气块（x ±0.034，
+##   y 0.046..0.060，z -0.428..-0.398）+ 横向集气管（沿 X 贯通、亮钢环 + 近黑孔盘读壁厚
+##   与近黑孔底 = 「贯通大圆孔」，外径 0.022，比块两侧各探出 2mm）+ 块两侧周缘
+##   螺钉各 4（借三角洲 CI19 新式高速导气箍图标「块状多切面 + 贯通大圆孔 + 周缘
+##   螺钉」；上一版是银色平板 + 黑色菱形嵌块 + 导管出口亮色小弯钩，终审判读不出
+##   功能，已全部换掉）；
+## - 导气管（外径 0.009，深灰钢）：从集气块尾面探出，沿护木上侧倒角露出约 2/3
+##   （圆心 x ±0.0265、y 0.0665），z -0.404..-0.192；每根两道近黑管卡 + 亮钢螺栓
+##   （读「管卡」而不是「小弯钩」）；左侧导管中段一个调节阀（深灰阀体 + 亮钢阀帽，
+##   顶 0.0798——腰射机位看得到护木左上有一个亮点）；机匣前段接口块收管尾
+##   （z -0.215..-0.189，拉机柄在 z ≥ -0.1625 之后不碰）；
+## - 调节杆改成前法兰右侧的亮钢调节旋钮（沿 X 轴外伸 12mm + 近黑指示销）——终审
+##   「涡轮前环上的黑色小柱认不出是什么」；
+## - 枪口最前端几何不动（_muzzle_point 装/不装实测相同，_muzzle_cache 不用并键）。
+## 明度分工：亮钢 = 调节器法兰 + 旋叶片 + 集气块 + 横向集气管 + 旋钮 + 管卡螺栓；深灰钢 = 筒心 +
+## 集气座 + 导气管 + 接口块（固定「座/管」）；近黑 = 刻度/螺钉/沉孔/
+## 管卡；蓝 = 前锁紧环 + 后蓝环。
+static func _ar_ash12_cyclone(mats: Dictionary, root: Node3D) -> void:
+	var cyc: StandardMaterial3D = mats["cycsteel"]    # 钛白亮钢（法兰/旋叶片/集气块/旋钮）
+	var drs: StandardMaterial3D = mats["drumsteel"]   # 深灰钢（筒心/集气座/横管/导管/接口块）
+	var rec: StandardMaterial3D = mats["dark"]        # 近黑（刻度/螺钉/孔底/管卡）
+	var blu: StandardMaterial3D = mats["cycblue"]     # 套件强调蓝（前锁紧环 + 后蓝环）
+	var gas := Node3D.new()
+	gas.name = "ash12_cyclone_gas"
+	root.add_child(gas)
+	var y0 := 0.030   # 枪管轴高
+	# 调节器筒体（同轴叠装，rot(90,0,0) 躺平沿枪管）：前锁紧环（蓝）→ 前法兰（亮）
+	# → 筒心（深灰）→ 后蓝环 → 后法兰（亮）
+	GUN_LIB.torus_ring(gas, blu, 0.0300, 0.0380, Vector3(0, y0, -0.4980),
+			Vector3(90, 0, 0), 40, 14)
+	GUN_LIB.barrel(gas, cyc, 0.010, 0.064, Vector3(0, y0, -0.4960),
+			Vector3(90, 0, 0), 0, 48)
+	GUN_LIB.barrel(gas, drs, 0.050, 0.048, Vector3(0, y0, -0.4660),
+			Vector3(90, 0, 0), 0, 48)
+	GUN_LIB.torus_ring(gas, blu, 0.0235, 0.0340, Vector3(0, y0, -0.4435),
+			Vector3(90, 0, 0), 36, 12)
+	GUN_LIB.barrel(gas, cyc, 0.010, 0.064, Vector3(0, y0, -0.4360),
+			Vector3(90, 0, 0), 0, 48)
+	# 径向剪切片旋叶片×6：薄板（厚 3 切向 / 径向 16 / 弦长 65），r 0.022..0.038，
+	# 两端各插进前后法兰 7.5mm。局部 X=切向 e_t、局部 Y=径向 e_r、局部 Z=弦向
+	# e_z+tanβ·e_t——叶片在任意高度都是「过轴的径向片」，只沿周向错开（斜角 β 在
+	# 各半径相同），相邻叶片只在离轴 3mm 以内才可能相遇（藏在筒心里）。chamfer_box
+	# 只收欧拉角（正交基），所以建完直接覆写含剪切的 transform（合并器按 Transform3D
+	# 原样累计，剪切不丢——iso_probe 合并态出图核对过斜率在）
+	var v_l := 0.065
+	var v_r := 0.016
+	var v_mid := 0.030
+	var v_beta := deg_to_rad(26.0)
+	for i in 6:
+		var a := deg_to_rad(60.0 * float(i))
+		var e_r := Vector3(sin(a), cos(a), 0.0)
+		var e_t := Vector3(cos(a), -sin(a), 0.0)
+		var vc := e_r * v_mid + Vector3(0.0, y0, -0.4660)
+		var vb := GUN_LIB.chamfer_box(gas, cyc, Vector3(0.0030, v_r, v_l), vc,
+				Vector3.ZERO, 0.0005, 2)
+		vb.transform = Transform3D(Basis(e_t, e_r, Vector3(0.0, 0.0, 1.0) + e_t * tan(v_beta)), vc)
+	# 端面刻度×8（前法兰前端面、蓝环之内一周的短刻线——导气调节档位刻度）
+	for i in 8:
+		var tc := deg_to_rad(45.0 * float(i))
+		GUN_LIB.chamfer_box(gas, rec, Vector3(0.0012, 0.0030, 0.0008),
+				Vector3(0.0265 * sin(tc), y0 + 0.0265 * cos(tc), -0.5012),
+				Vector3(0, 0, -45.0 * float(i)), 0.0002, 1)
+	# 调节旋钮（前法兰右侧、沿 X 外伸的亮钢圆柱 + 近黑指示销——导气调节旋钮的读法）
+	GUN_LIB.barrel(gas, cyc, 0.014, 0.013, Vector3(0.0375, y0, -0.4960),
+			Vector3(0, 0, 90), 0, 16)
+	GUN_LIB.barrel(gas, rec, 0.003, 0.005, Vector3(0.0455, y0 + 0.0030, -0.4960),
+			Vector3(0, 0, 90), 0, 10)
+	# 集气座：骑在调节器后方枪管上方的鞍形块，前端压进后法兰、后端接横向集气管
+	GUN_LIB.chamfer_box(gas, drs, Vector3(0.026, 0.036, 0.036),
+			Vector3(0, 0.048, -0.427), Vector3.ZERO, 0.002, 6)
+	# 亮钢集气块（大倒角 3.5mm 读多切面）：横跨护木前收口环顶面，只压住顶面、不包
+	# 侧壁下半（护木前段下半与斜向散热槽照常露出；块底 y 0.046 远高于护木底 -0.003，
+	# 仰视机位不露底棱亮线）
+	GUN_LIB.chamfer_box(gas, cyc, Vector3(0.068, 0.014, 0.030),
+			Vector3(0, 0.053, -0.413), Vector3.ZERO, 0.0035, 6)
+	# 横向集气管：沿 X 贯通集气块上方、比块两侧各探出 2mm；两端「亮钢环 + 近黑
+	# 孔」= 亮钢实心管 + 两端各一片微凸 1mm 的近黑孔盘，读成有壁厚的贯通大圆孔
+	# （原 tube() 件端面近黑/深灰同色，近景读成实心堵盖——2026-12-21 看图改）
+	GUN_LIB.barrel(gas, cyc, 0.072, 0.022, Vector3(0, 0.064, -0.421),
+			Vector3(0, 0, 90), 0, 28)
+	for sx in [-1.0, 1.0]:
+		GUN_LIB.barrel(gas, rec, 0.003, 0.015, Vector3(0.0355 * float(sx), 0.064, -0.421),
+				Vector3(0, 0, 90), 0, 24)
+	for sx in [-1.0, 1.0]:
+		var px := float(sx)
+		# 集气块两侧周缘螺钉各 4（圆孔下方）
+		for bz in [-0.4225, -0.4035]:
+			for by in [0.0495, 0.0565]:
+				GUN_LIB.barrel(gas, rec, 0.0016, 0.0044,
+						Vector3(0.0343 * px, by, bz), Vector3(0, 0, 90), 0, 10)
+		# 集气座侧面螺钉
+		GUN_LIB.barrel(gas, rec, 0.002, 0.005, Vector3(0.0135 * px, 0.0520, -0.4320),
+				Vector3(0, 0, 90), 0, 10)
+		# 导气管（外径 0.009，深灰钢）：集气块尾面 → 机匣前段，坐在护木上倒角里
+		# 露出约 2/3
+		GUN_LIB.barrel(gas, drs, 0.212, 0.009, Vector3(0.0265 * px, 0.0665, -0.298),
+				Vector3(90, 0, 0), 0, 24)
+		# 管卡×2（近黑卡块 + 外侧亮钢螺栓）
+		for cz in [-0.372, -0.262]:
+			GUN_LIB.chamfer_box(gas, rec, Vector3(0.016, 0.015, 0.009),
+					Vector3(0.0265 * px, 0.0655, cz), Vector3.ZERO, 0.0015, 3)
+			GUN_LIB.barrel(gas, cyc, 0.004, 0.0044,
+					Vector3(0.0360 * px, 0.0655, cz), Vector3(0, 0, 90), 0, 10)
+		# 左侧导管中段调节阀（深灰阀体 + 亮钢阀帽）
+		if px < 0.0:
+			GUN_LIB.barrel(gas, drs, 0.008, 0.011, Vector3(-0.0265, 0.0725, -0.312),
+					Vector3.ZERO, 0, 12)
+			GUN_LIB.barrel(gas, cyc, 0.0035, 0.014, Vector3(-0.0265, 0.0780, -0.312),
+					Vector3.ZERO, 0, 12)
+		# 机匣前段接口块：包住机匣前上角与导管尾端（不碰机匣盖前段 z -0.18 起；
+		# 轨基 x ±0.14 之外）
+		GUN_LIB.chamfer_box(gas, drs, Vector3(0.020, 0.024, 0.026),
+				Vector3(0.0270 * px, 0.0600, -0.202), Vector3.ZERO, 0.0025, 6)
+		# 螺钉×2（接口块外侧面）
+		GUN_LIB.barrel(gas, rec, 0.002, 0.005, Vector3(0.0375 * px, 0.0550, -0.208),
+				Vector3(0, 0, 90), 0, 10)
+		GUN_LIB.barrel(gas, rec, 0.002, 0.005, Vector3(0.0375 * px, 0.0650, -0.196),
+				Vector3(0, 0, 90), 0, 10)
 
 
 ## MCX-LT 突击步枪（2026-11-05 商店枪·三角洲 MCX-LT，现实原型 SIG MCX Spear

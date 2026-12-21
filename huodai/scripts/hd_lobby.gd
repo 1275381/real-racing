@@ -1016,6 +1016,13 @@ func _gun_brief(gid: String) -> PanelContainer:
 	vb.add_child(head)
 	var mx := _gun_maxima()
 	var cd := float(g.get("cd", 0.0))
+	var mag := int(g.get("mag", 0))
+	# ASH-12 旋风导气（2026-12-20 用户定案）：装了配件速览跟着变——射速按 cd_to
+	# （0.05s → 20.0/s，即 1200 发每分）、弹匣按 60 发弹鼓；伤害行不变。单位沿用
+	# 本条既有的发/秒口径（全枪册一致）；条形比例有 clampf，超全册最大值只是满条
+	if gid == "ash12" and _stash.m14_mods_on("cyclone"):
+		cd = float(Guns.ASH12_MODS["cyclone"]["cd_to"])
+		mag = int(Guns.ASH12_MODS["cyclone"]["mag_to"])
 	var rate := (1.0 / cd) if cd > 0.0 else 0.0
 	var dmg := float(g.get("dmg", 0.0)) * float(g.get("pellets", 1))
 	var grid := GridContainer.new()
@@ -1025,7 +1032,7 @@ func _gun_brief(gid: String) -> PanelContainer:
 	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(grid)
 	for row in [["伤害", dmg / mx["dmg"], "%.0f" % dmg], ["射速", rate / mx["rate"], "%.1f/s" % rate],
-			["弹匣", float(g.get("mag", 0)) / mx["mag"], str(g.get("mag", "--"))],
+			["弹匣", float(mag) / mx["mag"], str(mag)],
 			["射程", float(g.get("range", 0)) / mx["range"], "%sm" % str(g.get("range", "--"))]]:
 		grid.add_child(_stat_row(str(row[0]), float(row[1]), str(row[2])))
 	# 口径铭牌上卡（2026-11-27 AR57 R1 验收特征12/14：局内武器卡显示弹药
@@ -1727,7 +1734,11 @@ func _ensure_preview() -> void:
 
 
 func _update_preview(gid: String) -> void:
-	var key := "%s|%s|%s" % [gid, str(_stash.scope_fit.get(gid, "iron")), str(_stash.suppressed(gid))]
+	# 键含专属配件装配键（2026-12-21）：旧键只有枪/镜/消音器，买专属配件后键不变、
+	# 预览不重建（枪匠读环境变量建件，配件态变了必须重挂）——拼键唯一来源
+	# HDStash.mods_key_of；无专属表/未装 = 空段
+	var key := "%s|%s|%s|%s" % [gid, str(_stash.scope_fit.get(gid, "iron")),
+			str(_stash.suppressed(gid)), _stash.mods_key_of(gid)]
 	if key == _pv_key:
 		return
 	_pv_key = key
@@ -2311,8 +2322,9 @@ func _render_market(pg: VBoxContainer) -> void:
 						HDData.CONSUMABLE_STOCK_MAX, _fmt(int(HDData.CONSUMABLE_BUY[kd0]))]))
 		mrow.add_child(mb)
 	# ⑤ 专属配件区（2026-10 M14 护木/扩容匣；2026-10-25 MK4 全自动枪管并入；
-	# 2026-10-29 骨架狙击枪托 sniper 组并入）：按枪分组渲染（拥有该枪才显示
-	# 购买意义）；行式布局同②瞄具区：已购置灰/未购「购买」
+	# 2026-10-29 骨架狙击枪托 sniper 组并入；2026-12-21 ASH-12 强化高速旋风导气
+	# ash12 组并入——拥有 ash12 才显示，走 buy_m14_mod / m14_mods_on 同链）：
+	# 按枪分组渲染（拥有该枪才显示购买意义）；行式布局同②瞄具区：已购置灰/未购「购买」
 	var mod_groups: Array = []
 	if _stash.guns_owned.has("m14"):
 		mod_groups.append(["M14", Guns.M14_MODS])
@@ -2322,6 +2334,8 @@ func _render_market(pg: VBoxContainer) -> void:
 		mod_groups.append(["SR25", Guns.SR25_MODS])
 	if _stash.guns_owned.has("sniper"):
 		mod_groups.append(["SNIPER", Guns.SKEL_STOCK])
+	if _stash.guns_owned.has("ash12"):
+		mod_groups.append(["ASH-12", Guns.ASH12_MODS])
 	if not mod_groups.is_empty():
 		right.add_child(_mk_sec_title(4, "⑤ 专属配件"))
 		var mod_row_i := 0
@@ -2912,7 +2926,11 @@ func _on_thumb_shot(key: String) -> void:
 
 ## 枪械实物图：同局内枪模（含所装瞄具/消音器）；dim = 未拥有/已拥有置灰展示
 func _gun_thumb(gid: String, min_h: float, dim := false, w := 0.0) -> Control:
-	var key := "g|%s|%s|%s" % [gid, str(_stash.scope_fit.get(gid, "iron")), str(_stash.suppressed(gid))]
+	# 键含专属配件装配键（2026-12-21）：键变 = 缩略图重拍——买专属配件（如 ASH-12
+	# 旋风导气的弹鼓/导气件）后卡片实物图跟着刷新。此前 M14/MK4/SR25/骨架托都
+	# 没并入（买了配件缩略图不更新）；拼键唯一来源 HDStash.mods_key_of
+	var key := "g|%s|%s|%s|%s" % [gid, str(_stash.scope_fit.get(gid, "iron")),
+			str(_stash.suppressed(gid)), _stash.mods_key_of(gid)]
 	var prov := gun_preview_provider
 	return _thumb_box(key, func() -> Node3D: return prov.call(gid) if prov.is_valid() else null,
 			min_h, dim, w)

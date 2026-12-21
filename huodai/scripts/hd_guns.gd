@@ -26,6 +26,46 @@ const GUN_HIP_POS := Vector3(0.26, -0.22, -0.55)   # 腰射枪架位（onfoot �
 # 体系（HOLD_DELTA）与镜窗对齐（aim_y）零改动
 const GUN_ADS_Z := -0.38
 const GUN_HIP_ROT := Vector3(2.5, 4.0, 3.0)
+# 装专属弹鼓时的腰射枪架位偏移（2026-12-21 ASH-12 旋风导气 60 发弹鼓）：鼓底比
+# 原厂弧匣低 6cm，按通用腰射位摆时弹鼓落在画面下缘之外——第一人称只看得到鼓顶
+# 一道弧，鼓面/蓝环/轮毂全在屏幕外（外观验收 R1 图证 gal_ash12_kit_hip）。
+# 偏移只加在腰射位、随 _ads 插值淡出到瞄准位（开镜摆位零改动）；表外的枪恒
+# ZERO——加零向量不改变任何浮点分量，其余枪的腰射位逐位不变。
+# 偏移量：抬 5.5cm + 前移 4cm（2026-12-21 看图定值，图证 gal_ash12_kit_hip）：
+# 抬高后鼓筒侧面连同鼓腰蓝带整段进画面；鼓面本身靠下面的 KIT_HIP_ROT 内撇
+# 露出（2026-12-21 独立终审后鼓心又后移到 (0,-0.226,0.232)，鼓心离相机更近、
+# 在画面里更靠上，本表值复核后不动）；前移让枪口留在准星线下方、
+# 不因抬高而上窜
+const KIT_HIP_OFF := {"ash12": Vector3(0.0, 0.055, -0.04)}
+
+## 套件腰射转角（2026-12-21 独立终审「腰射图里弹鼓只余银圈 + 灰体 + 蓝带，鼓面细
+## 节读不出；弹鼓后移后重拍 hip，鼓面至少露出 1/3」）：鼓盘面法线朝枪身 -X，通用
+## 腰射位里枪身几乎正对屏幕、眼睛到鼓的视线与盘面法线夹 66°，盘面投影宽度只有鼓径
+## 的 40%，盘面细节在这个机位读不出。装鼓时枪身绕竖轴内撇 10°（枪口向画面中线
+## 偏 ≈40px，仍在准星右下不挡分划）：视线夹角降到约 55°，腰射图实测鼓面投影约占
+## 鼓宽 6 成（图证 gal_ash12_kit_hip；右手手套在鼓面前方投影上压住左上角一
+## 小块——顶点级量得手套离鼓外包最近 0.046，不相交）。
+## 只加在腰射位、随 _ads 淡出到瞄准位；表外的枪恒 ZERO——加零向量不改变任何浮点
+## 分量，其余枪的摆位逐位不变。弹道取相机 -Z 前向（try_fire），不随枪架转角变，
+## 纯摆位
+const KIT_HIP_ROT := {"ash12": Vector3(0.0, 10.0, 0.0)}
+
+
+## 该枪腰射位偏移（见 KIT_HIP_OFF 注）：与枪匠读环境变量同口径——静态工厂按
+## HD_M14_MODS 挂视觉件，这里按同一环境变量判定（挂枪时刻两者一致，同枪重挂由
+## enter 的 mods_key 条件保证）；未装/表外的枪回零向量
+static func _hip_off(gid: String) -> Vector3:
+	if gid == "ash12" and OS.get_environment("HD_M14_MODS").contains("cyclone"):
+		return KIT_HIP_OFF["ash12"] as Vector3
+	return Vector3.ZERO
+
+## 该枪腰射转角（见 KIT_HIP_ROT 注）：判定口径同 _hip_off；未装/表外的枪回零向量
+static func _hip_rot(gid: String) -> Vector3:
+	if gid == "ash12" and OS.get_environment("HD_M14_MODS").contains("cyclone"):
+		return KIT_HIP_ROT["ash12"] as Vector3
+	return Vector3.ZERO
+
+
 const GUN_SCALE := 0.62
 const MAG_POS := Vector3(0.02, -0.14, -0.16)       # 枪上弹匣位（枪架局部）
 const MUZZLE_OFF := Vector3(0.02, 0.06, -0.62)     # 枪口点（枪架局部，火光同位）
@@ -397,6 +437,12 @@ var cur_id: String = ""
 var ammo: int = 0
 var reserve: int = 0
 var reloading: float = 0.0
+## 本次换弹的总时长秒（表 reload + 专属配件换弹加时；只在 start_reload 写，
+## 0 = 未在换弹）——update 用它归一化换弹进度（2026-12-21 ASH-12 旋风导气）。
+## 旧版按表 reload 归一化：带加时的件（M14 扩容匣 +0.4 / 旋风导气弹鼓 +0.8）
+## 按下 R 后开头一段 reloading 大于表值，进度被钳在 0——观感是「按 R 后枪先
+## 静止 0.4/0.8 秒才动」；现在动画铺满总时长，进度即时起步
+var _reload_total: float = 0.0
 
 var _slots := {}        # "primary"/"secondary" -> {"id","ammo","reserve"}
 var _cur_slot := ""
@@ -491,7 +537,10 @@ var _burst_left := 0       # 三连发剩余发数（表 burst>0 的枪——MK4
                            # 起一个点射，打完为止；换弹/没弹/切枪中止，按住不重复）
 var _burst_cd_ov := 0.0    # 配件覆写的轮内间隔秒（SR25 套件 burst_cd_to；0=无覆写）
 var _kit_gap_ov := 0.0     # 配件覆写的轮间锁秒（SR25 套件 burst_gap_to；0=无覆写）
-var _kit_cd_ov := 0.0      # 配件覆写的全自动节拍秒（SR25 套件 cd_to；0=无覆写）
+var _kit_cd_ov := 0.0      # 配件覆写的全自动节拍秒（只服务 SR25 套件 cd_to，update
+                           # 每帧刷新；0=无覆写）。ASH-12 旋风导气的射速覆写不走这条
+                           # 变量——在 _cd_after_shot 内按需判定（直调 try_fire 的
+                           # 探针/测试不经 update，读它会拿到陈旧值）
 var _an94_burst_mode := false  # AN-94 三连发模式（B 键切换，2026-10-31 用户定案；
                                # 枪自带无需配件——真实 AN-94 就有模式切换）
 var _kit_burst_mode := false  # SR25 套件开火模式（false=全自动缺省 / true=三连发，
@@ -566,17 +615,12 @@ func enter(loadout: Dictionary) -> void:
 		var gid: String = str(loadout.get(slot, ""))
 		if gid == "":
 			continue
-		var gi: Dictionary = Guns.gun_by_id(gid)
-		# M14 扩容匣进场直接按 30 满弹（_m14_mod 查 cur_id 之外还要认 gid——
-		# 进场时 cur_id 还没设，这里直接查 provider）
-		var cap0 := int(gi.get("mag", 12))
-		if gid == "m14" and _m14_mod("extmag"):
-			cap0 = 30
-		# SR25 全自动套件 45 发专用长匣（2026-10-27 用户报告「开局只装 25 发」
-		# 根因：cap0 只认 M14 扩容匣，套件 mag_to 没进进场装填——同样按 gid
-		# 直查 provider，cur_id 此时未设）
-		if gid == "sr25" and _m14_mod("fullauto"):
-			cap0 = int(Guns.SR25_MODS["fullauto"]["mag_to"])
+		# 专属配件弹容并入进场装填（2026-12-21 ASH-12 旋风导气 60 发弹鼓）：此前
+		# 这里内联只认两支（M14 扩容匣→30、SR25 套件→mag_to），与 _mag_cap() 是
+		# 两份同逻辑——每加一个改弹容的配件都要同步改两处。统一走 _mag_cap(gid)：
+		# 必须按 gid 传参——此时 cur_id 未设、_g 已清空，函数内不能读「当前枪」
+		# （历史事故：2026-10-27 SR25「开局只装 25 发」= 套件 mag_to 没进这段）
+		var cap0 := _mag_cap(gid)
 		_slots[slot] = {"id": gid, "ammo": cap0,
 				"reserve": _reserve_for_gun(gid)}
 		# 同槽换了枪才重建枪模；同枪复用已有 holder（重复进场不堆积）。
@@ -587,7 +631,8 @@ func enter(loadout: Dictionary) -> void:
 				or bool(_guns[slot].get("eng", false)) != _engine_on(gid) \
 				or _guns[slot].has("diamond") != _diamond_on(gid) \
 				or _guns[slot].has("stock_skin") != _stock_skin_on(gid) \
-				or str(_guns[slot].get("skin_key", "")) != _skin_key(gid)):
+				or str(_guns[slot].get("skin_key", "")) != _skin_key(gid) \
+				or str(_guns[slot].get("mods_key", "")) != _mods_key(gid)):
 			# 引擎态并入重建条件（2026-11-20）：大厅装配/卸下极光魅影后再
 			# 进场，同枪 id 也必须重挂枪模——皮肤引擎组是装配时刻的快照。
 			# 钻石态并入（2026-11-20）：流光↔钻石变体互切同枪 id 也重挂
@@ -598,6 +643,10 @@ func enter(loadout: Dictionary) -> void:
 			# ——整枪重涂与专属托材质都吃 skin_paint_of（快照），布尔态
 			# （diamond/stock_skin）在流光互切时全都不变，比对材质指纹补
 			# 触发（_skin_key；shot_skin_variant_a/b 同色旧案根治）
+			# 专属配件键并入（2026-12-21 ASH-12 旋风导气）：专属配件视觉件是建枪
+			# 时刻的快照（枪匠读环境变量）——同枪 id 买了/退了配件再进场也重挂。
+			# 此前不在条件里：M14 护木扩容匣/MK4 全自动枪管/骨架托都要重启进程
+			# 才在局内见件（先例缺陷，本次一并修正）
 			var old: Dictionary = _guns[slot]
 			var old_holder: Node3D = old["holder"]
 			old_holder.visible = false
@@ -775,7 +824,10 @@ func update(dt: float) -> void:
 	var mag_pos: Vector3 = g.get("mag_pos", MAG_POS)   # 新枪弹匣位（缺省=旧五枪值）
 	if reloading > 0.0:
 		reloading -= dt
-		var total: float = float(_g.get("reload", 1.5))
+		# 进度按本次换弹总时长归一化（_reload_total = 表 reload + 配件加时；见其
+		# 声明注）。兜底仍取表 reload：只有 start_reload 会置 reloading>0，正常
+		# 不会走到兜底
+		var total: float = _reload_total if _reload_total > 0.0 else float(_g.get("reload", 1.5))
 		var prog: float = clampf(1.0 - reloading / maxf(total, 0.01), 0.0, 1.0)
 		var dip := sin(prog * PI)
 		_reload_off = Vector3(0.03 * dip, -0.09 * dip, 0.05 * dip)
@@ -861,9 +913,15 @@ func update(dt: float) -> void:
 				wk = 1.0 - ko * ko * (3.0 - 2.0 * ko)
 			insp_off = INSPECT_WING_OFF * wk
 			insp_rot = INSPECT_WING_ROT * wk
-	holder.position = GUN_HIP_POS.lerp(ads_pos, _ads) + _reload_off + insp_off \
-			+ Vector3(0.0, -0.012 * _stab_t, -0.075 * sin(_stab_t * PI))
-	holder.rotation_degrees = GUN_HIP_ROT.lerp(Vector3.ZERO, _ads) + _reload_rot \
+	# 弹鼓腰射位偏移（2026-12-21 ASH-12 60 发弹鼓，见 KIT_HIP_OFF）：只加在腰射
+	# 位起点、随 _ads 淡出；缺键/零向量 = 原算式逐位不变
+	var hip_off: Vector3 = g.get("hip_off", Vector3.ZERO)
+	# 套件腰射转角（见 KIT_HIP_ROT 注）：同 hip_off，只加在腰射位起点、随 _ads 淡出；
+	# 缺键/零向量 = 原算式逐位不变
+	var hip_rot: Vector3 = g.get("hip_rot", Vector3.ZERO)
+	holder.position = (GUN_HIP_POS + hip_off).lerp(ads_pos, _ads) + _reload_off \
+			+ insp_off + Vector3(0.0, -0.012 * _stab_t, -0.075 * sin(_stab_t * PI))
+	holder.rotation_degrees = (GUN_HIP_ROT + hip_rot).lerp(Vector3.ZERO, _ads) + _reload_rot \
 			+ insp_rot
 	_update_idle_hands(holder)
 	# 枪口火光衰减
@@ -890,8 +948,16 @@ func _cd_after_shot() -> float:
 		if _burst_cd_ov > 0.0:
 			return _burst_cd_ov   # 配件覆写轮内间隔（SR25 套件 1069rpm）
 		return float(_g.get("burst_cd", 0.05))   # 点射轮内间隔（缺省 1200rpm；三角洲 MK4 实测）
+	# ASH-12 旋风导气（2026-12-20 用户定案 1200 发每分）：射速覆写在这里按需判定，
+	# 不接 _kit_cd_ov——那个变量每帧只在 update 刷新，直调 try_fire 的探针/测试
+	# 不经 update 会读到陈旧值（例：SR25 套件局后直接换枪）。必须排在 _kit_cd_ov
+	# 判定之前，否则陈旧的 SR25 节拍会抢先。ash12 无射速档案无点射，上面两支不进
+	if cur_id == "ash12" and _m14_mod("cyclone"):
+		return float(Guns.ASH12_MODS["cyclone"]["cd_to"])
 	if _kit_cd_ov > 0.0:
-		return _kit_cd_ov   # SR25 套件全自动模式节拍覆写（cd_to=1069rpm）
+		# SR25 套件全自动模式节拍覆写（cd_to=1069rpm）。该变量只服务 SR25 套件、
+		# 只在 update 刷新——ASH-12 旋风导气不走它，见上
+		return _kit_cd_ov
 	return float(_g.get("cd", 0.13))
 
 
@@ -3209,6 +3275,11 @@ func try_fire() -> void:
 	# 配套；半自动原厂不受影响）
 	if cur_id == "sr25" and _m14_mod("fullauto"):
 		base *= float(Guns.SR25_MODS["fullauto"]["recoil_mul_to"])
+	# ASH-12 旋风导气制退补偿（2026-12-20 用户定案，同法）：recoil_mul_to 0.425 两轴
+	# 同乘——1200rpm 射速转换的配套，每秒后坐冲量与原厂持平（510/1200）；
+	# 乘在 rc[0] 单发项与 rc[1] 累增项之前；伤害不变、原厂不受影响
+	if cur_id == "ash12" and _m14_mod("cyclone"):
+		base *= float(Guns.ASH12_MODS["cyclone"]["recoil_mul_to"])
 	var hmul: float = base * _mod_muls().x   # 水平漂移乘数（通用握把 recoil_mul）
 	var vmul: float = base * _vy_mul()       # 垂直上顶乘数（共振前握把 vy_mul 专属）
 	if not (_g.get("cd_profile", []) as Array).is_empty() \
@@ -3234,9 +3305,16 @@ func start_reload() -> void:
 		return   # 匕首无换弹
 	if ammo >= _mag_cap() or reserve <= 0:
 		return
-	# M14 30 发扩容匣：长匣换弹 +0.4s（stash 解锁态经 m14_mods_provider 读）
-	var extra: float = 0.4 if (cur_id == "m14" and _m14_mod("extmag")) else 0.0
-	reloading = float(_g.get("reload", 1.5)) + extra
+	# 换弹加时：M14 30 发扩容匣长匣 +0.4s（stash 解锁态经 m14_mods_provider 读）；
+	# ASH-12 旋风导气 60 发弹鼓 +0.8s（表字段 reload_add，2.3 + 0.8 = 3.1s）。
+	# 总时长记进 _reload_total：update 的换弹进度按它归一化（否则加时段进度钳 0）
+	var extra := 0.0
+	if cur_id == "m14" and _m14_mod("extmag"):
+		extra = 0.4
+	elif cur_id == "ash12" and _m14_mod("cyclone"):
+		extra = float(Guns.ASH12_MODS["cyclone"].get("reload_add", 0.0))
+	_reload_total = float(_g.get("reload", 1.5)) + extra
+	reloading = _reload_total
 	_press_shots = 0   # 换弹归零按压计数（cd_profile 档位回零——AN-94 超点射）
 	_burst_left = 0    # 换弹中止三连发点射（MK4：装填完要重新扣扳机）
 	_burst_gap = 0.0   # 换弹清轮间锁
@@ -3245,10 +3323,8 @@ func start_reload() -> void:
 		audio.play_reload()
 
 
-## 当前枪弹匣容量：GUNS 表 mag 基准；M14 装 extmag 扩 30（2026-10 用户定案
-## 「装特有的三十发弹匣」——解锁态由 main 注入 m14_mods_provider，探针裸
-## 调时未注入 = 原弹容，行为不变）
 ## SR25 套件 B 键切换开火模式：返回新模式（"auto"/"burst"），未装套件返回 ""
+## （ASH-12 旋风导气没有 B 键模式——装上即全自动，照常返回 ""）
 func toggle_fire_mode() -> String:
 	# AN-94 三连发模式（2026-10-31 用户定案）：枪自带 B 键切换，无需配件
 	if cur_id == "an94":
@@ -3264,13 +3340,26 @@ func toggle_fire_mode() -> String:
 	return "burst" if _kit_burst_mode else "auto"
 
 
-func _mag_cap() -> int:
-	var cap := int(_g.get("mag", 12))
-	if cur_id == "m14" and _m14_mod("extmag"):
+## 当前枪弹匣容量：GUNS 表 mag 基准 + 专属配件弹容覆写（2026-12-21 起弹容逻辑只
+## 写在这一处：进场装填 enter / 换弹补弹 update / 换弹门与没弹自动换弹同源）。
+## gid 可选：传了按该枪算——enter 进场装填时 cur_id 未设、_g 已清空，必须传；
+## 不传按当前枪（既有调用点行为不变）。M14 装 extmag 扩 30（2026-10 用户定案
+## 「装特有的三十发弹匣」——解锁态由 main 注入 m14_mods_provider，探针裸调时
+## 未注入 = 原弹容，行为不变）；SR25 套件 45 发专用长匣（2026-10-26 用户定案）；
+## ASH-12 旋风导气 60 发弹鼓（2026-12-20 用户定案，mag_to）
+func _mag_cap(gid := "") -> int:
+	var id_now := gid if gid != "" else cur_id
+	var gd: Dictionary = _g if gid == "" else Guns.gun_by_id(gid)
+	var cap := int(gd.get("mag", 12))
+	if id_now == "m14" and _m14_mod("extmag"):
 		cap = 30
 	# SR25 全自动套件：弹匣自动换 45 发专用长匣（2026-10-26 用户定案）
-	if cur_id == "sr25" and _m14_mod("fullauto"):
+	if id_now == "sr25" and _m14_mod("fullauto"):
 		cap = int(Guns.SR25_MODS["fullauto"]["mag_to"])
+	# ASH-12 旋风导气：弹匣自动换 60 发弹鼓（2026-12-20 用户定案）。
+	# _m14_mod 只调 provider、不看 cur_id，带 gid 调用安全
+	if id_now == "ash12" and _m14_mod("cyclone"):
+		cap = int(Guns.ASH12_MODS["cyclone"]["mag_to"])
 	return cap
 
 
@@ -3367,6 +3456,21 @@ func _skin_key(gid: String) -> String:
 		str(p.get("deep", Color())), float(p.get("glow", 0.0)),
 		float(p.get("metallic", 0.0)), float(p.get("rough", 0.0)),
 		float(p.get("alpha", 1.0)), str(bool(p.get("diamond", false)))]
+
+
+## 该枪专属配件装配键（2026-12-21 ASH-12 旋风导气）：Guns.mods_of_gun 该枪专属表
+## 里已购（m14_mods_provider 判 true）的 id，升序、英文逗号拼接、无尾逗号；无专属
+## 表/未装/provider 未注入（探针裸调）= 空串——空==空零重建，裸调行为不变。
+## enter 重建条件按本键比对：专属配件视觉件是建枪时刻的快照（枪匠读环境变量），
+## 同枪 id 买/退配件后重进场必须重挂，否则局内要重启进程才见件。
+## 格式与 HDStash.mods_key_of 一致（大厅缓存键同款）
+func _mods_key(gid: String) -> String:
+	var ids: Array = []
+	for mid in Guns.mods_of_gun(gid).keys():
+		if _m14_mod(str(mid)):
+			ids.append(str(mid))
+	ids.sort()
+	return ",".join(ids)
 
 
 ## 消音器圆筒（沿 -Z；k = 尺寸倍率：枪架局部 1.0 / 枪身局部 1/GUN_SCALE）
@@ -3773,7 +3877,7 @@ func _mount_slot(slot: String) -> void:
 	var holder := Node3D.new()
 	# 锚点抬到视锥内（onfoot：原点在相机上时枪会落到画面底边之外）
 	holder.position = GUN_HIP_POS
-	holder.rotation_degrees = GUN_HIP_ROT
+	holder.rotation_degrees = GUN_HIP_ROT + _hip_rot(gid)  # 套件腰射转角（缺省零向量）
 	# 挂 vm 相机（独立世界）：主相机与 vm 相机每帧 transform 一致（sync_vm），
 	# 同一局部摆位渲染出的屏幕落点与旧「挂主相机」逐像素等价，而 vm 世界
 	# 没有任何掩体几何——枪管「穿墙」从根上不存在
@@ -3945,6 +4049,14 @@ func _mount_slot(slot: String) -> void:
 	# 变体材质指纹（2026-11-28 刀2 换装重建链）：装配时刻快照入库，enter
 	# 重建条件按 _skin_key 比对——流光↔流光同枪换色也触发重建
 	g_pack["skin_key"] = _skin_key(gid)
+	# 专属配件装配键（2026-12-21）：装配时刻快照入库，enter 重建条件按
+	# _mods_key 比对（专属配件视觉件是建枪时刻的快照）
+	g_pack["mods_key"] = _mods_key(gid)
+	# 腰射位偏移（2026-12-21 ASH-12 60 发弹鼓，见 KIT_HIP_OFF）：与枪模同一时刻
+	# 按同一环境变量取，表外的枪恒零向量
+	g_pack["hip_off"] = _hip_off(gid)
+	# 套件腰射转角（见 KIT_HIP_ROT 注）：与 hip_off 同时刻同口径取
+	g_pack["hip_rot"] = _hip_rot(gid)
 	# 红点镜瞄准线：镜体工厂（_scope_visual reddot 分支）把窗中心 local y 写
 	# 进枪模 meta，这里记进枪架信息包 aim_y——update() 的 ADS 终点据此改按
 	# 「窗中心过屏幕中心」摆位，HUD 正中的红点分划才落进玻璃窗内。其它瞄具
@@ -6365,6 +6477,14 @@ static func _ar_build(id: String) -> Node3D:
 			"foregrip": mods_env.contains("foregrip"),
 			"extmag": mods_env.contains("extmag"),
 		}
+	elif id == "ash12":
+		# ASH-12 旋风导气（2026-12-20 用户定案）：同一通道——解锁态 = 环境变量含
+		# cyclone（与现有五个配件 id 互不为子串，contains 判定安全）。键名两个都给：
+		# _m14_mods 与 M14 件同形（任务书桥接口径），_ash12_mods 是本枪专名（评审
+		# 方案口径）——枪匠 _ar_ash12 读哪个都拿得到，造型定稿后可收成一个
+		var on_cy := OS.get_environment("HD_M14_MODS").contains("cyclone")
+		mats["_m14_mods"] = {"cyclone": on_cy}
+		mats["_ash12_mods"] = {"cyclone": on_cy}
 	return AR_LIB.build(id, mats)
 
 
@@ -6469,8 +6589,23 @@ static func _ar_mag_of(id: String) -> Dictionary:
 			# 0.0775、z 含 7° 弧向前偏，+Δ(0,0.008,-0.0768) 后 ×0.62 ≈
 			# (0,-0.079,0.073)）、size=匣外形（掉匣替身缩放基准，同 k437
 			# 口径用枪身局部原值）
+			# 旋风导气 60 发弹鼓（2026-12-21 造型件；静态工厂读不到实例 provider，
+			# 照 _ar_build 读 HD_M14_MODS 环境变量分流——环境变量为空走下面的原厂
+			# 返回值，一字不动）：换弹手锚落到弹鼓上。运行时口径（2026-12-21 独立复审
+			# 修正，回归「弹鼓换弹手锚」同式）：_mount_slot 把动画匣节点挂在「表值 pos +
+			# Δ×GUN_SCALE」（_mount_slot 的 mag_pos += hold_off），握匣点 = 该节点 +
+			# HAND_GRIP_OFF（_update_reload_hand），换回建枪坐标 = (pos + Δ×0.62 +
+			# HAND_GRIP_OFF) ÷ 0.62 − Δ = (0,-0.2226,0.2274)——落在鼓轴上（枪身局部鼓心
+			# (0,-0.226,0.232)，偏 5.7mm）。旧注写的「盘面点 (0,-0.230,0.304)、离鼓轴
+			# 0.072」漏了「+ Δ×0.62」一项，与运行时不符。鼓心 2026-12-21 独立终审由
+			# (0,-0.210,0.188) 后移 44mm + 下移 16mm（握把底盖到鼓沿留背景缝），锚随鼓心
+			# 平移。size=鼓外包（厚 0.138 含摇柄 × 轮缘外径 0.169 × 0.169，枪身局部原值
+			# = ash12_drum 节点包围盒实测 -0.0606..0.0775 / ±0.0845）——掉落替身按鼓缩放
+			if OS.get_environment("HD_M14_MODS").contains("cyclone"):
+				return {"pos": Vector3(0.0, -0.083, 0.111),
+					"size": Vector3(0.138, 0.169, 0.169), "show": false}
 			return {"pos": Vector3(0.0, -0.079, 0.073),
-					"size": Vector3(0.054, 0.155, 0.102), "show": false}
+				"size": Vector3(0.054, 0.155, 0.102), "show": false}
 		"mcxlt":
 			# 特征⑦ 30 发 .300 BLK 弧形黑聚合物匣（近似 STANAG 但弧度略大、
 			# 两面横肋×3）：真匣是枪身建模件（mag_mcxlt 独立命名节点 +
@@ -6761,13 +6896,45 @@ static func _ar_mats() -> Dictionary:
 	#      #9DA2A8，黑枪身上读「白色激光刻印」、不刺眼
 	var kmark: StandardMaterial3D = mk14.call(Color(0.616, 0.635, 0.659),
 			Color(0.678, 0.698, 0.722), 0.6)
+	# ---- ASH-12「强化高速旋风导气」套件专用三色（2026-12-21 造型件；mk14 闭包同参
+	#      复用——glow 0.32 家族口径，no_depth_test/priority 10 满足 29f 表面审计）。
+	#      为什么另立键：ASH-12 全枪哑光黑（dark/polymer 0.07~0.10 级），靶场灯光
+	#      偏暗，黑件加黑件读不出「装了很贵的配件」——套件件必须与枪身拉开明度
+	#      层次。只在 hd_gun_ar.gd _ar_ash12 的 cyclone 解锁分支引用，原厂分支零
+	#      引用（原厂指纹门禁 probe_stock_fp 不受影响）：
+	#      cycsteel 旋风件钛白亮钢（albedo 0.46——首版 0.60 在 probe_gallery 近摄里
+	#               法兰/导管顶面烤到近纯白、面间明暗拉不开，读成「白塑料块」；
+	#               压到 0.46 仍比黑枪身亮 5~6 倍、比鼓体 drumsteel 亮近一倍：
+	#               导气调节器/导管是细件，整枪视图里靠明度跳出来，近摄又要留出
+	#               受光面/侧面的明暗差。emission 家族比例 ≈1.13×；roughness 0.9
+	#               消端面镜面爆白——m14steel 首轮 0.5 半光泽端面爆白教训同款）
+	#      cycblue  套件强调蓝（三角洲 HVK 旋风系视觉语言「银白壳体 + 克制亮蓝
+	#               点缀」的转译；只落两道细环——导气调节器蓝环 + 弹鼓轮毂蓝环，
+	#               同色呼应读成一套）
+	#      drumsteel 深灰钢（albedo 0.255——比黑枪身高一档半、比 cycsteel 暗近一半：
+	#               弹鼓鼓体是大面积件，用深灰压住不抢导气件，亮色只留轮毂/
+	#               摇柄/轮缘等细节；导气件的收口箍/接口块/集气座也用它——首版
+	#               这些块全用亮钢，和导管连成一圈白框（看图「Π 形白框」），分材质
+	#               后亮件只剩调节器与导管，层次才读得出「件」与「座」）
+	var cycsteel: StandardMaterial3D = mk14.call(Color(0.46, 0.474, 0.496),
+			Color(0.52, 0.536, 0.56), 0.9)
+	var cycblue: StandardMaterial3D = mk14.call(Color(0.09, 0.38, 0.80),
+			Color(0.10, 0.42, 0.88), 0.7)
+	var drumsteel: StandardMaterial3D = mk14.call(Color(0.255, 0.265, 0.282),
+			Color(0.285, 0.296, 0.314), 0.9)
+	#      drumface 中灰钢鼓面（albedo 0.345——2026-12-21 独立终审「鼓面底色提亮一档」：
+	#               侧视图里 drumsteel 鼓面亮度与背景墙一样，远看像平圆盘；比鼓体
+	#               亮一档、比 cycsteel 暗近一档，只落两片鼓面，鼓腰仍用 drumsteel）
+	var drumface: StandardMaterial3D = mk14.call(Color(0.345, 0.355, 0.372),
+			Color(0.385, 0.396, 0.414), 0.88)
 	return {"dark": dark, "steel": steel, "wood": wood, "fde": fde,
 			"walnut": walnut, "polymer": polymer, "blued": blued,
 			"bakelite": bakelite, "m14walnut": m14walnut, "m14fg": m14fg,
 			"m14steel": m14steel, "m14black": m14black, "m14dark": m14dark,
 			"tlsteel": tlsteel,
 			"vsteel": vsteel, "vpolym": vpolym, "vplum": vplum,
-			"vwear": vwear, "vcover": vcover, "kmark": kmark}
+			"vwear": vwear, "vcover": vcover, "kmark": kmark,
+			"cycsteel": cycsteel, "cycblue": cycblue, "drumsteel": drumsteel, "drumface": drumface}
 
 
 ## ================= 枪匠·机枪册（m250 SIG XM250 / qjb201 国产 QJB-201 /

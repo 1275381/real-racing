@@ -251,10 +251,13 @@ func _load() -> void:
 
 	# 专属配件（合法 id 过滤——2026-10-29 校验扩到四张专属配件表：存储共用
 	# m14_mods 数组（id 全局唯一），此前只滤 M14_MODS 会把已购 MK4/SR25
-	# 配件在读档时静默清掉——同链存储的读档口径与 buy_m14_mod 对齐）
+	# 配件在读档时静默清掉——同链存储的读档口径与 buy_m14_mod 对齐）。
+	# 2026-12-21 ASH-12 旋风导气（第五张表）：表清单改为遍历 Guns.GUN_MODS
+	# （枪→专属表映射的单一出处）——以后加专属表只动 guns.gd，这里不会再漏；
+	# 漏改的后果 = 存档里写了配件、重启读回即丢
 	m14_mods = []
 	var mod_ok := {}
-	for tbl in [Guns.M14_MODS, Guns.MK4_MODS, Guns.SR25_MODS, Guns.SKEL_STOCK]:
+	for tbl in Guns.GUN_MODS.values():
 		for mk in (tbl as Dictionary).keys():
 			mod_ok[str(mk)] = true
 	var raw_m14: Variant = d.get("m14_mods", null)
@@ -1171,15 +1174,11 @@ var m14_mods: Array = []              # 已购 M14 配件 id：["foregrip"]/["ex
 func buy_m14_mod(id: String) -> bool:
 	if m14_mods.has(id):
 		return true
-	# 校验放宽到四张专属配件表（2026-10-25 MK4 / 2026-10-26 SR25 /
-	# 2026-10-29 骨架狙击枪托并入同链）：存储共用 m14_mods 数组（id 全局唯一）
-	var md: Dictionary = Guns.M14_MODS.get(id, {})
-	if md.is_empty():
-		md = Guns.MK4_MODS.get(id, {})
-	if md.is_empty():
-		md = Guns.SR25_MODS.get(id, {})
-	if md.is_empty():
-		md = Guns.SKEL_STOCK.get(id, {})
+	# 校验口径 = 全部专属配件表（2026-10-25 MK4 / 2026-10-26 SR25 / 2026-10-29
+	# 骨架狙击枪托 / 2026-12-21 ASH-12 旋风导气并入同链）：存储共用 m14_mods
+	# 数组（id 全局唯一）。2026-12-21 起逐表查链收敛为 Guns.mod_def（枪→专属表
+	# 映射的单一出处）——漏改的后果 = 交易行按钮永远落到「现金不足」提示
+	var md: Dictionary = Guns.mod_def(id)
 	if md.is_empty():
 		return false
 	var price := maxi(0, _to_i(md.get("price", 0)))
@@ -1194,6 +1193,21 @@ func buy_m14_mod(id: String) -> bool:
 
 func m14_mods_on(id: String) -> bool:
 	return m14_mods.has(id)
+
+
+## 该枪已购专属配件的汇总键（2026-12-21 ASH-12 旋风导气接入时立）：Guns.mods_of_gun
+## 该枪专属表里 m14_mods 已含的 id，按 id 升序、英文逗号拼接、无尾逗号；没装或
+## 该枪没有专属表返回空串。用途 = 大厅三处缓存键的唯一拼键来源（改枪台预览
+## _update_preview / 缩略图 _gun_thumb / 机库手持枪 sync_gear）——旧键只含瞄具与
+## 消音器，买专属配件后键不变、缓存的大厅枪模图不更新。格式与 hd_guns._mods_key
+## 一致（enter 重建条件用；探针对照也按这个格式）
+func mods_key_of(gid: String) -> String:
+	var ids: Array = []
+	for mid in Guns.mods_of_gun(gid).keys():
+		if m14_mods.has(str(mid)):
+			ids.append(str(mid))
+	ids.sort()
+	return ",".join(ids)
 
 
 ## ---- 带入即风险（2026-10）----

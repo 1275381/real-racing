@@ -196,6 +196,13 @@ func _ready() -> void:
 		return stash.diamond_plate_of(gid)
 
 	stash = HDStash.new()
+	# 专属配件解锁态 → 环境变量的自动同步（2026-12-21 ASH-12 旋风导气）：接在
+	# lobby.setup 之前——Godot 信号按连接顺序同步调用，买配件时先刷 HD_M14_MODS，
+	# 大厅 _refresh_all 随后建手持枪/预览才读得到新态（连在 207 之后 = 先建枪后
+	# 刷变量，买完大厅图不更新）。此前只在进局/进靶场前手动 _sync，大厅里买了
+	# 配件要进一次局才生效
+	if not stash.changed.is_connected(_sync_m14_mods_env):
+		stash.changed.connect(_sync_m14_mods_env)
 	# 投掷物（阶段 D）：雷/烟/闪 弹道与起爆；7/8/9 键投掷（_route_key）——
 	# 装配在 hud 之后（setup 要传 hud 引用）
 	thrower = preload("res://scripts/hd_throw.gd").new()
@@ -1056,6 +1063,10 @@ func _range_ttk_text() -> String:
 	var prof: Array = g.get("cd_profile", [])
 	if not prof.is_empty():
 		cd = float(prof.back())
+	# ASH-12 旋风导气（2026-12-20 用户定案）：装了配件射速按 cd_to 推演（0.05s =
+	# 1200 发每分，伤害不变）；只做 cyclone 判定，不顺带动 SR25 套件（不在本次范围）
+	if guns.cur_id == "ash12" and stash.m14_mods_on("cyclone"):
+		cd = float(Guns.ASH12_MODS["cyclone"]["cd_to"])
 	var sim: Dictionary = targets.ttk_sim(dmg, ad, pen, cd, float(g.get("trigger_delay", 0.0)))
 	var ttk := float(sim["ttk"])
 	if not prof.is_empty():

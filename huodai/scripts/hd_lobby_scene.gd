@@ -66,7 +66,7 @@ var _gun_mount: BoneAttachment3D       # weapon 骨骼挂点（枪随持枪手�
 var _gun_holder: Node3D                # 枪座：修正旋转挂这里（BoneAttachment3D 自身
                                        # transform 会被骨骼全局位姿覆写，不能直接用）
 var _armor_mount: BoneAttachment3D     # chest 骨骼挂点（护甲板随呼吸起伏）
-var _held_key := ""                    # 手持枪重建键：枪|镜|消音（键变才重建）
+var _held_key := ""                    # 手持枪重建键：枪|镜|消音|专属配件（键变才重建）
 var _active := false                   # 大厅可见且在出发页（其余态停更省 GPU）
 var _t := 0.0                          # 呼吸摆相位
 var _mesh_box: BoxMesh                 # 共用单位盒（约 30 处布景件实例缩放复用）
@@ -603,8 +603,11 @@ func sync_gear() -> void:
 	if gid == "":
 		_set_held(null, "")
 		return
-	var key := "%s|%s|%s" % [gid, str(_stash.scope_fit.get(gid, "iron")),
-			str(_stash.suppressed(gid))]
+	# 键含专属配件装配键（2026-12-21 ASH-12 旋风导气）：旧键只有枪/镜/消音器，
+	# 买专属配件后键不变、手持枪不重建（枪匠读环境变量建件）。拼键唯一来源
+	# HDStash.mods_key_of；无专属表/未装 = 空段
+	var key := "%s|%s|%s|%s" % [gid, str(_stash.scope_fit.get(gid, "iron")),
+			str(_stash.suppressed(gid)), _stash.mods_key_of(gid)]
 	if key == _held_key:
 		return
 	var gun: Node3D = gun_preview_provider.call(gid)

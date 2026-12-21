@@ -20,6 +20,13 @@
 #       + 射速回归（三源定案修复）：半自动 tap 门（按住 60 帧只 1 弹）/
 #         追赶式结转冷却（全自动长程射速=表值 rpm，帧量化九档根治）/
 #         desc「N发每分」机读一致/切枪清冷却+切枪帧不丢拍
+#       + ASH-12 强化高速旋风导气（2026-12-20 用户定案 cyclone，sr25 套件段之后）：
+#         配件表/枪→表映射/存档往返/购买链/交易行⑤区行/速览数据条 + 装后射速
+#         1200rpm·伤害 56 不变·60 发弹鼓·换弹 3.1s·后坐 ≈42.5%·同枪重挂枪模
+#         + 造型件（2026-12-21）：ash12_cyclone_gas/ash12_drum 命名节点装=在·卸=无、
+#         弹鼓比例/导气件让位/弹鼓换弹手锚、原厂手锚字面量不变；外观验收 R2 追加
+#         鼓心 (y -0.226, z 0.232)、腰射位偏移 KIT_HIP_OFF 与腰射转角 KIT_HIP_ROT（静态 + 运行时口径）
+#         + M14 扩容匣护栏（进场装填/换弹加时/换弹进度共用分支不被改坏）
 # 运行：cd huodai && /Applications/Godot.app/Contents/MacOS/Godot --headless --path . -s scripts/test_huodai.gd
 #      （以 huodai/ 为工作目录跑 -s scripts/test_huodai.gd；仓库根视角旧路径 -s huodai/test_huodai.gd 已废）
 extends SceneTree
@@ -58,6 +65,35 @@ func _menu_labels_text(n: Node) -> String:
 			out += (c as Label).text + "\n"
 		out += _menu_labels_text(c)
 	return out
+
+
+## 速览数据条取值（2026-12-21 ASH-12 旋风导气回归）：返回名为 name 的标签所在行
+## 紧随其后的标签文本（_stat_row 结构 = 名标签 → 条形（非 Label）→ 值标签）。
+## 按行精确匹配而非子串——「8.5/s」这类值不会被「18.5/s」之类子串误判；找不到返回 ""
+func _label_value_after(n: Node, name: String) -> String:
+	var lines: PackedStringArray = _menu_labels_text(n).split("\n")
+	var i := lines.find(name)
+	if i < 0 or i + 1 >= lines.size():
+		return ""
+	return str(lines[i + 1])
+
+
+## 交易行⑤区某配件行的状态文本（2026-12-21 ASH-12 旋风导气回归）：按行标签全文找到
+## 该行，返回同一行里其余标签文本用 | 拼接——未购 = 价格（「购买」钮是 Button 不计），
+## 已购 = 「已装」；找不到行返回 ""
+func _mod_row_state(n: Node, row_label: String) -> String:
+	var stack: Array = [n]
+	while not stack.is_empty():
+		var nd: Node = stack.pop_back()
+		if nd is Label and (nd as Label).text == row_label:
+			var out := ""
+			for sib in nd.get_parent().get_children():
+				if sib != nd and sib is Label:
+					out += (sib as Label).text + "|"
+			return out
+		for c in nd.get_children():
+			stack.append(c)
+	return ""
 
 
 ## MK47 专项（27n ②）：枪身树下是否存在落在 pos ±2mm 的建模件
@@ -3995,6 +4031,444 @@ func _run() -> void:
 		"rp0=%.4f rp1=%.4f" % [rp0, rp1])
 	main.stash.m14_mods.erase("fullauto")   # 夹具复位（后续按未购口径）
 	main._sync_m14_mods_env()
+	# ---- ASH-12 强化高速旋风导气（2026-12-20 用户定案；id cyclone，₵9800，照 SR25
+	# 套件段同款流程）：表/映射落位 → 未购原厂 → 现金不足拒购 → 购买扣款/幂等/
+	# 自动同步 → 装后数值链（射速 1200rpm · 伤害 56 不变 · 60 发弹鼓 · 换弹 2.3→3.1s
+	# · 长程射速 · 后坐 ≈42.5% · 同枪重挂 · 无 B 键模式 · 靶场 TTK）→ 存档往返 →
+	# 交易行⑤区 → 速览数据条 → M14 扩容匣护栏 → 夹具复位回原厂。
+	# 视觉件（导气件/弹鼓建模）断言归造型师，本段只做桥接冒烟
+	var cy_cash_bak: int = main.stash.cash
+	var cy_ash_ammo_bak: int = main.stash.ammo_of("ash12")
+	var cy_m14_ammo_bak: int = main.stash.ammo_of("m14")
+	var cy_kind_bak: Variant = main.stash.ammo_kind.get("ash12", null)
+	var cy_extmag_bak: bool = main.stash.m14_mods.has("extmag")
+	var cy_def: Dictionary = Guns.ASH12_MODS.get("cyclone", {})
+	check("cyclone 配件表落位（₵9800 · cd_to 0.05 · mag_to 60 · recoil_mul_to 0.425 · reload_add 0.8）",
+		not cy_def.is_empty() and int(cy_def.get("price", 0)) == 9800
+			and absf(float(cy_def.get("cd_to", 0.0)) - 0.05) < 1e-9
+			and int(cy_def.get("mag_to", 0)) == 60
+			and absf(float(cy_def.get("recoil_mul_to", 0.0)) - 0.425) < 1e-9
+			and absf(float(cy_def.get("reload_add", 0.0)) - 0.8) < 1e-9
+			and str(cy_def.get("name", "")) == "ASH-12 强化高速旋风导气"
+			and not cy_def.has("dmg"), str(cy_def))
+	check("枪→专属表映射落位（GUN_MODS 单一出处：mods_of_gun / mod_def）",
+		Guns.mods_of_gun("ash12").has("cyclone") and not Guns.mod_def("cyclone").is_empty()
+			and int(Guns.mod_def("cyclone").get("price", 0)) == 9800
+			and Guns.mods_of_gun("m4a1").is_empty() and Guns.mod_def("zzz_bad").is_empty()
+			and Guns.GUN_MODS.keys() == ["m14", "mk4", "sr25", "sniper", "ash12"],
+		str(Guns.GUN_MODS.keys()))
+	# 未购原厂（夹具：erase 不发 changed，仍手动同步；备弹钉满额——不依赖前文漂流）
+	main.stash.m14_mods.erase("cyclone")
+	main._sync_m14_mods_env()
+	main.stash.set_ammo("ash12", int(HDData.RESERVE["ash12"]))
+	main._start_mission({"primary": "ash12", "secondary": "pistol"})
+	await frames(8)
+	check("ASH-12 未购=原厂（cd 0.1176 · 20 发 · 伤害 56 · 备弹 80）",
+		absf(main.guns._cd_after_shot() - 0.1176) < 1e-6 and main.guns._mag_cap() == 20
+			and main.guns.ammo == 20 and float(main.guns._g.get("dmg")) == 56.0
+			and main.guns.reserve == int(HDData.RESERVE["ash12"]),
+		"cd=%.4f cap=%d ammo=%d reserve=%d" % [main.guns._cd_after_shot(),
+			main.guns._mag_cap(), main.guns.ammo, main.guns.reserve])
+	check("未购：装配键为空（stash.mods_key_of 与 hd_guns._mods_key 同格式）",
+		main.stash.mods_key_of("ash12") == "" and main.guns._mods_key("ash12") == ""
+			and main.stash.mods_key_of("m4a1") == ""
+			and str(main.guns._guns["primary"].get("mods_key", "缺键")) == "",
+		"stash=[%s] guns=[%s] slot=[%s]" % [main.stash.mods_key_of("ash12"),
+			main.guns._mods_key("ash12"), str(main.guns._guns["primary"].get("mods_key", "缺键"))])
+	var cy_hid0: int = (main.guns._guns["primary"]["holder"] as Node3D).get_instance_id()
+	# 未购换弹对照 + 单发后坐对照（各一发；pitch 增量不含随机量——随机只作用在 yaw）
+	main.guns.ammo = 10
+	main.guns.start_reload()
+	check("未购换弹时长 = 表值 2.3s（对照）", absf(main.guns.reloading - 2.3) < 1e-6
+		and absf(main.guns._reload_total - 2.3) < 1e-6, "reloading=%.3f" % main.guns.reloading)
+	main.guns.reloading = 0.0   # 夹具复位：取消换弹（后面的射击断言要在非换弹态）
+	main.guns._reload_total = 0.0
+	main.guns.update(1.0 / 60.0)
+	main.guns.ammo = 99
+	main.player.recoil_pitch = 0.0
+	Input.action_press("hd_fire")
+	main.guns.update(1.0 / 60.0)
+	Input.action_release("hd_fire")
+	var cy_rp0: float = main.player.recoil_pitch
+	main.guns.update(1.0 / 60.0)
+	# 交易行⑤区（未购态 = 价格 + 购买钮，与布局门禁同口径的最宽形态）：摆拍拥有 ash12
+	var cy_own_bak: Array = main.stash.guns_owned.duplicate()
+	if not main.stash.guns_owned.has("ash12"):
+		main.stash.guns_owned.append("ash12")
+	main.lobby.show_lobby()
+	main.lobby.set_tab(2)
+	main.lobby.set_tab(2)   # 同页签重刷（set_tab 是唯一重渲染入口）
+	await frames(2)
+	var cy_mkt := _menu_labels_text(main.lobby)
+	var cy_row := "[ASH-12] ASH-12 强化高速旋风导气"
+	check("交易行⑤区出现 ASH-12 组配件行（未购态：价格 + 购买钮）",
+		cy_mkt.contains(cy_row) and cy_mkt.contains("射速 510→1200发每分（伤害不变）")
+			and _mod_row_state(main.lobby, cy_row).contains("₵ 9,800"),
+		"row=%s state=[%s]" % [str(cy_mkt.contains(cy_row)), _mod_row_state(main.lobby, cy_row)])
+	var cy_c0: PanelContainer = main.lobby._gun_brief("ash12")
+	check("速览数据条（未购）：8.5/s · 弹匣 20 · 伤害 56",
+		_label_value_after(cy_c0, "射速") == "8.5/s" and _label_value_after(cy_c0, "弹匣") == "20"
+			and _label_value_after(cy_c0, "伤害") == "56",
+		"射速=[%s] 弹匣=[%s] 伤害=[%s]" % [_label_value_after(cy_c0, "射速"),
+			_label_value_after(cy_c0, "弹匣"), _label_value_after(cy_c0, "伤害")])
+	cy_c0.free()
+	main.lobby.hide_lobby()
+	main.stash.guns_owned.assign(cy_own_bak)   # 夹具复位（拥有集）
+	# 购买链
+	main.stash.cash = 9799
+	check("现金不足拒购 cyclone（₵9799 不扣款不入表）",
+		main.stash.buy_m14_mod("cyclone") == false and main.stash.cash == 9799
+			and not main.stash.m14_mods_on("cyclone")
+			and not OS.get_environment("HD_M14_MODS").contains("cyclone"),
+		"cash=%d env=[%s]" % [main.stash.cash, OS.get_environment("HD_M14_MODS")])
+	main.stash.cash = 9800
+	check("购 cyclone 扣 ₵9800", main.stash.buy_m14_mod("cyclone") == true
+		and main.stash.cash == 0 and main.stash.m14_mods_on("cyclone"),
+		"cash=%d" % main.stash.cash)
+	check("重复购买幂等（再买不扣款）", main.stash.buy_m14_mod("cyclone") == true
+		and main.stash.cash == 0, "cash=%d" % main.stash.cash)
+	check("购买后环境变量自动同步（stash.changed → _sync，不靠手动）",
+		OS.get_environment("HD_M14_MODS").contains("cyclone"),
+		"env=[%s]" % OS.get_environment("HD_M14_MODS"))
+	# 连接顺序锁：信号按连接顺序同步调用（2026-12-21 本机 4.7.2 最小脚本实测），
+	# 所以环境变量同步必须连在大厅 _refresh_all 之前——同一次 emit 里先刷态、
+	# 大厅随后建手持枪/预览才读得到新配件态；连反了 = 先建枪后刷变量，买完配件
+	# 大厅图要等下一次刷新才更新
+	var cy_conn: Array = []
+	for cn in main.stash.changed.get_connections():
+		cy_conn.append(str((cn["callable"] as Callable).get_method()))
+	check("连接顺序：环境变量同步先于大厅 _refresh_all（同一 emit 内先刷态再建枪）",
+		cy_conn.find("_sync_m14_mods_env") >= 0 and cy_conn.find("_refresh_all") >= 0
+			and cy_conn.find("_sync_m14_mods_env") < cy_conn.find("_refresh_all"),
+		str(cy_conn))
+	check("装后装配键 = cyclone（mods_key_of 与 _mods_key 同格式）",
+		main.stash.mods_key_of("ash12") == "cyclone" and main.guns._mods_key("ash12") == "cyclone",
+		"stash=[%s] guns=[%s]" % [main.stash.mods_key_of("ash12"), main.guns._mods_key("ash12")])
+	# 装后重进场
+	main.stash.set_ammo("ash12", int(HDData.RESERVE["ash12"]))
+	main._start_mission({"primary": "ash12", "secondary": "pistol"})
+	await frames(8)
+	check("装 cyclone：_cd_after_shot() == 0.05（1200rpm，直读不等 update）",
+		absf(main.guns._cd_after_shot() - 0.05) < 1e-6, "cd=%.4f" % main.guns._cd_after_shot())
+	var cy_kit_bak: float = main.guns._kit_cd_ov
+	main.guns._kit_cd_ov = 0.0561   # 模拟 SR25 套件局留下的陈旧节拍（未经 update 刷新）
+	check("陈旧 _kit_cd_ov 不抢 ASH-12 节拍（SR25 局后直接换枪的直调口径）",
+		absf(main.guns._cd_after_shot() - 0.05) < 1e-6, "cd=%.4f" % main.guns._cd_after_shot())
+	main.guns._kit_cd_ov = cy_kit_bak
+	check("装 cyclone：伤害仍为 56（配件不碰 dmg）",
+		float(main.guns._g.get("dmg")) == 56.0 and float(Guns.gun_by_id("ash12")["dmg"]) == 56.0,
+		"dmg=%.1f" % float(main.guns._g.get("dmg")))
+	check("装 cyclone：弹匣 20→60 · 进场实装 60 发 · 备弹不因弹鼓改变",
+		main.guns._mag_cap() == 60 and main.guns.ammo == 60
+			and main.guns.reserve == int(HDData.RESERVE["ash12"]),
+		"cap=%d ammo=%d reserve=%d" % [main.guns._mag_cap(), main.guns.ammo, main.guns.reserve])
+	var cy_hid1: int = (main.guns._guns["primary"]["holder"] as Node3D).get_instance_id()
+	check("同枪买配件后重进场按配件键重挂枪模",
+		str(main.guns._guns["primary"].get("mods_key", "")) == "cyclone"
+			and cy_hid1 != cy_hid0,
+		"key=[%s] hid0=%d hid1=%d" % [str(main.guns._guns["primary"].get("mods_key", "")),
+			cy_hid0, cy_hid1])
+	# 长程射速：cd 0.05 = 3 帧/发，300 帧期望 100 发（照 ash12 原厂 510rpm 段写法）
+	main.guns.ammo = 999
+	main.guns.update(1.0 / 60.0)
+	Input.action_press("hd_fire")
+	for i in 300:
+		main.guns.update(1.0 / 60.0)
+	Input.action_release("hd_fire")
+	var cy_shots: int = 999 - main.guns.ammo
+	main.guns.update(1.0 / 60.0)
+	check("装 cyclone：长程射速达 1200rpm（5s ≈100 发）", absf(cy_shots - 100.0) <= 2.2,
+		"shots=%d/300帧（5s） dur=%.1f" % [cy_shots, main.guns._dur()])
+	# 单发后坐实测比（未购 rp0 在上）
+	main.guns.ammo = 99
+	main.guns.update(1.0 / 60.0)
+	main.player.recoil_pitch = 0.0
+	Input.action_press("hd_fire")
+	main.guns.update(1.0 / 60.0)
+	Input.action_release("hd_fire")
+	var cy_rp1: float = main.player.recoil_pitch
+	main.guns.update(1.0 / 60.0)
+	check("装 cyclone：单发后坐 ≈42.5%（pitch 实测比）",
+		cy_rp0 > 0.0 and absf(cy_rp1 / cy_rp0 - 0.425) < 0.02,
+		"rp0=%.5f rp1=%.5f ratio=%.4f" % [cy_rp0, cy_rp1, cy_rp1 / cy_rp0])
+	# 靶场 TTK：推演口径与 _range_ttk_text 同式（伤害 × 消音器乘数、甲伤 55、一级弹）
+	main.stash.ammo_kind["ash12"] = "lv1"   # 夹具：一级弹（伤害 ×1 / 穿透 1），只看射速差
+	var cy_dmg_t: float = 56.0 * (HDData.SUP_DMG_MUL if main.stash.suppressed("ash12") else 1.0)
+	var cy_ttk_k: Dictionary = main.targets.ttk_sim(cy_dmg_t, 55.0, 1, 0.05, 0.0)
+	var cy_ttk_s: Dictionary = main.targets.ttk_sim(cy_dmg_t, 55.0, 1, 0.1176, 0.0)
+	var cy_ttk_txt: String = main._range_ttk_text()
+	check("靶场 TTK 认 cyclone 射速（0.05s 节拍，小于原厂）",
+		cy_ttk_txt.begins_with("TTK %.2fs" % float(cy_ttk_k["ttk"]))
+			and float(cy_ttk_k["ttk"]) < float(cy_ttk_s["ttk"]),
+		"txt=%s kit=%.3f stock=%.3f" % [cy_ttk_txt, float(cy_ttk_k["ttk"]), float(cy_ttk_s["ttk"])])
+	check("ASH-12 没有 B 键开火模式（装 cyclone 后 toggle_fire_mode 仍返回空）",
+		main.guns.toggle_fire_mode() == "")
+	# 换弹：弹鼓 +0.8s，进度按总时长归一化（12 帧内已有下探偏移——旧版前 0.8s 钳 0）
+	main.guns.ammo = 10
+	main.guns.start_reload()
+	check("装 cyclone：换弹时长 2.3→3.1s（弹鼓 +0.8）",
+		absf(main.guns.reloading - 3.1) < 1e-6 and absf(main.guns._reload_total - 3.1) < 1e-6,
+		"reloading=%.3f" % main.guns.reloading)
+	var cy_rl0: float = main.guns.reloading
+	for i in 12:
+		main.guns.update(1.0 / 60.0)
+	check("换弹进度即时起步（+0.8s 不表现为按 R 后开头静止）",
+		main.guns.reloading < cy_rl0 and main.guns._reload_off.length() > 0.0,
+		"reloading=%.3f rl0=%.3f off=%.4f" % [main.guns.reloading, cy_rl0,
+			main.guns._reload_off.length()])
+	main.guns.reloading = 0.0   # 夹具复位：取消换弹
+	main.guns._reload_total = 0.0
+	# 交易行⑤区已购态 + 速览装后
+	if not main.stash.guns_owned.has("ash12"):
+		main.stash.guns_owned.append("ash12")
+	main.lobby.show_lobby()
+	main.lobby.set_tab(2)
+	main.lobby.set_tab(2)
+	await frames(2)
+	check("交易行⑤区 ASH-12 行已购态显示「已装」",
+		_menu_labels_text(main.lobby).contains(cy_row)
+			and _mod_row_state(main.lobby, cy_row).contains("已装"),
+		"state=[%s]" % _mod_row_state(main.lobby, cy_row))
+	var cy_c1: PanelContainer = main.lobby._gun_brief("ash12")
+	check("速览数据条（装后）：20.0/s（=1200 发每分）· 弹匣 60 · 伤害 56",
+		_label_value_after(cy_c1, "射速") == "20.0/s" and _label_value_after(cy_c1, "弹匣") == "60"
+			and _label_value_after(cy_c1, "伤害") == "56",
+		"射速=[%s] 弹匣=[%s] 伤害=[%s]" % [_label_value_after(cy_c1, "射速"),
+			_label_value_after(cy_c1, "弹匣"), _label_value_after(cy_c1, "伤害")])
+	cy_c1.free()
+	# 大厅预览缓存键并入装配键（hd_lobby._update_preview：键 = 枪|镜|消音|mods_key_of；
+	# 2026-12-21 主会话复核补断言）：买/卸专属配件键必变 → 预览重挂；旧键不含
+	# 装配键 = 买了配件预览要等下次刷新（M14/MK4/SR25 此前的老缺陷）。
+	# hd_lobby_scene 手持枪重建键与 _gun_thumb 缩略图键同式拼 mods_key_of（键不外露，
+	# 这里锁能直接读到的预览键）
+	main.lobby._update_preview("ash12")
+	var cy_pvk: String = str(main.lobby._pv_key)
+	check("大厅预览缓存键含专属配件装配键（装 cyclone：尾段 = cyclone）",
+		cy_pvk.begins_with("ash12|") and cy_pvk.ends_with("|cyclone"), "key=%s" % cy_pvk)
+	main.lobby.hide_lobby()
+	main.stash.guns_owned.assign(cy_own_bak)   # 夹具复位（拥有集）
+	# 桥接冒烟（非视觉件断言——导气件/弹鼓建模断言归造型师）：解锁态环境变量下
+	# 静态枪匠入口照常建枪
+	OS.set_environment("HD_M14_MODS", "cyclone,")
+	var cy_r1: Node3D = HDGuns._ar_build("ash12")
+	check("桥接冒烟：带 cyclone 环境变量静态枪匠建枪不崩", cy_r1 != null)
+	if cy_r1 != null:
+		cy_r1.free()
+	main._sync_m14_mods_env()   # 还原环境变量（= stash 当前态）
+	# ---- cyclone 视觉件断言（2026-12-21 造型师；照 MK4 全自动枪管段「工厂直调 +
+	# find_child」写法，锁装/卸两态）。先建原厂（环境变量清空）记顶点，再建解锁态：
+	# 装 = 导气件 ash12_cyclone_gas + 弹鼓 ash12_drum 两个命名节点都在、弹鼓挂在
+	# 容器节点 mag_ash12 下（换弹手锚链路的容器契约）、两件都有几何、顶点比原厂多；
+	# 卸 = 两个节点都找不到而 mag_ash12 仍在。
+	# 比例锁（用户「弹鼓注意建模好比例」落成数字，依据见 hd_gun_ar.gd
+	# _ar_ash12_drum 头注）：鼓体包络 轮缘外径 0.169（盘面 0.165）× 厚 ≥0.102、
+	# 鼓心 (y -0.226, z 0.232)（井心 0.20 后移 32mm——2026-12-21 独立终审：握把底盖
+	# 到鼓沿留背景缝，工厂坐标量得握把—鼓沿最小间隙 0.0633）、鼓底 y -0.315~-0.30
+	# （比原厂匣底 -0.234 垂）。
+	# 让位锁（见 _ar_ash12_cyclone 头注）：导气件全件低于顶轨轨基底面 0.0815（自然
+	# 低于前准星座底 0.0995 与全枪包围盒顶 0.1365——超过则装件后 ADS 整枪下移）、
+	# 前缘不越过制退器根部锁环前缘 -0.505、枪口最前端 -0.6592 不变。
+	# 换弹链路：_ar_mag_of 的弹鼓分支手锚要落在鼓盘上（握匣点 = 锚 + HAND_GRIP_OFF
+	# 换回枪身局部，距鼓心 ≤ 鼓半径 0.0825）、掉匣替身按鼓外包缩放、动画匣照旧隐。
+	# 腰射位偏移（外观验收 R2 清单 3「腰射图只看得到鼓顶一道弧」，见 hd_guns.gd
+	# KIT_HIP_OFF 头注）+ 腰射转角（独立终审「腰射图鼓面读不出」，KIT_HIP_ROT 头注）：
+	# 静态口径 = _hip_off/_hip_rot 装为表值 / 卸为零 / 表外的枪恒零；运行时口径 =
+	# 在场 ash12 枪架记了 hip_off/hip_rot 且空闲腰射位 = GUN_HIP_POS/GUN_HIP_ROT + 表值
+	var cy_env_bak: String = OS.get_environment("HD_M14_MODS")
+	OS.set_environment("HD_M14_MODS", "")
+	var cy_r0: Node3D = HDGuns._ar_build("ash12")
+	var cy_stock_verts: int = _mesh_verts(cy_r0)
+	var cy_mo0: Dictionary = HDGuns._ar_mag_of("ash12")
+	check("原厂态无导气件/弹鼓节点（环境变量为空：两节点都找不到，mag_ash12 仍在）",
+		cy_r0.find_child("ash12_cyclone_gas", true, false) == null
+			and cy_r0.find_child("ash12_drum", true, false) == null
+			and cy_r0.find_child("mag_ash12", true, false) != null and cy_stock_verts > 0,
+		"verts=%d" % cy_stock_verts)
+	check("原厂弹匣手锚返回值不变（_ar_mag_of ash12 原厂字面量）",
+		(cy_mo0["pos"] as Vector3) == Vector3(0.0, -0.079, 0.073)
+			and (cy_mo0["size"] as Vector3) == Vector3(0.054, 0.155, 0.102)
+			and not bool(cy_mo0.get("show", true)), str(cy_mo0))
+	cy_r0.free()
+	OS.set_environment("HD_M14_MODS", "cyclone,")
+	var cy_rk: Node3D = HDGuns._ar_build("ash12")
+	var cy_gas: Node3D = cy_rk.find_child("ash12_cyclone_gas", true, false) as Node3D
+	var cy_drum: Node3D = cy_rk.find_child("ash12_drum", true, false) as Node3D
+	var cy_kit_verts: int = _mesh_verts(cy_rk)
+	check("cyclone 视觉件在位：ash12_cyclone_gas + ash12_drum（弹鼓在 mag_ash12 容器下，两件有几何，顶点多于原厂）",
+		cy_gas != null and cy_drum != null
+			and str(cy_drum.get_parent().name) == "mag_ash12"
+			and _mesh_verts(cy_gas) > 0 and _mesh_verts(cy_drum) > 0
+			and cy_kit_verts > cy_stock_verts,
+		"gas=%s drum=%s parent=%s verts=%d>stock %d" % [str(cy_gas != null),
+		str(cy_drum != null), str(cy_drum.get_parent().name) if cy_drum != null else "-",
+		cy_kit_verts, cy_stock_verts])
+	if cy_gas != null and cy_drum != null:
+		var cy_da: AABB = HDGuns._aabb_in(cy_drum, cy_rk)
+		var cy_ga: AABB = HDGuns._aabb_in(cy_gas, cy_rk)
+		var cy_root_a: AABB = HDGuns._aabb_in(cy_rk, cy_rk)
+		check("弹鼓比例：轮缘外径 0.169 · 厚 ≥0.102 · 鼓心 (y -0.226, z 0.232)（井心后移 32mm）· 鼓底 -0.315~-0.30",
+			absf(cy_da.size.y - 0.169) < 0.004 and absf(cy_da.size.z - 0.169) < 0.004
+				and cy_da.size.x >= 0.102
+				and absf(cy_da.get_center().y - (-0.226)) < 0.004
+				and absf(cy_da.get_center().z - 0.232) < 0.002
+				and cy_da.position.y > -0.315 and cy_da.position.y < -0.30,
+			"size=%.4f,%.4f,%.4f center_y=%.4f center_z=%.4f bottom=%.4f" % [
+			cy_da.size.x, cy_da.size.y, cy_da.size.z, cy_da.get_center().y,
+			cy_da.get_center().z, cy_da.position.y])
+		check("导气件让位：全件低于轨基底面 0.0815 · 前缘不越制退器锁环 -0.505 · 枪口最前端不变",
+			cy_ga.end.y <= 0.0815 and cy_ga.position.z >= -0.503
+				and absf(cy_root_a.position.z - (-0.6592)) < 0.0005
+				and cy_root_a.end.y <= 0.1365 + 0.0005,
+			"gas_top=%.4f gas_zmin=%.4f root_zmin=%.4f root_top=%.4f" % [cy_ga.end.y,
+			cy_ga.position.z, cy_root_a.position.z, cy_root_a.end.y])
+		var cy_mo: Dictionary = HDGuns._ar_mag_of("ash12")
+		var cy_mp: Vector3 = cy_mo.get("pos", Vector3.ZERO)
+		# 握匣点换回建枪坐标的运行时口径（2026-12-21 独立复审修正）：_mount_slot 把
+		# 换弹手锚节点（动画匣）挂在「表值 pos + Δ×GUN_SCALE」（hd_guns.gd _mount_slot
+		# 的 mag_pos += hold_off），握匣点 = 该节点 + HAND_GRIP_OFF（_update_reload_hand）；
+		# 枪身根缩放 0.62、子节点出厂平移 Δ → 建枪坐标 = (pos + Δ×0.62 + HAND_GRIP_OFF)
+		# ÷0.62 − Δ。旧式漏了「+ Δ×GUN_SCALE」，算出的点比运行时偏 (0,-0.008,+0.0768)
+		# （恰为 −Δ：实测运行时握匣点距鼓心 0.0057，旧式算成 0.0724，靠错值擦线通过；
+		# 锚值在约 7cm 内改动时通过/失败会与「手是否真在鼓上」相反）
+		var cy_dl: Vector3 = HDGuns.HOLD_DELTA["ash12"] as Vector3
+		var cy_gp: Vector3 = (cy_mp + cy_dl * HDGuns.GUN_SCALE + HDGuns.HAND_GRIP_OFF) \
+				/ HDGuns.GUN_SCALE - cy_dl
+		var cy_gr: float = Vector2(cy_gp.y - cy_da.get_center().y,
+				cy_gp.z - cy_da.get_center().z).length()
+		check("弹鼓换弹手锚：握匣点落在鼓盘内（距鼓心 ≤ 鼓半径 0.0825）· 掉匣替身按鼓缩放 · 动画匣隐",
+			cy_gr <= 0.0825 and not bool(cy_mo.get("show", true))
+			and (cy_mo["size"] as Vector3).y >= 0.165
+			and (cy_mo["size"] as Vector3).x >= 0.13,
+			"pos=%s grip=(%.4f,%.4f) r=%.4f size=%s" % [str(cy_mp), cy_gp.y, cy_gp.z,
+			cy_gr, str(cy_mo.get("size"))])
+		# 运行时对照（锁上面的换算口径）：此刻在场枪架 = 本段「装 cyclone 重进场」挂的
+		# ash12+cyclone，其实挂弹匣锚必须等于「表值 pos + Δ×GUN_SCALE」——_mount_slot
+		# 的挂载规则一变这里先报，不让静态公式再次悄悄偏离运行时位置
+		var cy_mpos_rt: Vector3 = main.guns._guns["primary"]["mag_pos"]
+		check("弹鼓换弹手锚运行时口径：在场 ash12+cyclone 枪架的弹匣锚 = 表值 pos + Δ×GUN_SCALE",
+			str(main.guns._guns["primary"]["id"]) == "ash12"
+				and str(main.guns._guns["primary"].get("mods_key", "")) == "cyclone"
+				and cy_mpos_rt.is_equal_approx(cy_mp + cy_dl * HDGuns.GUN_SCALE),
+			"rack.id=%s rack.mag_pos=%s static=%s" % [str(main.guns._guns["primary"]["id"]),
+			str(cy_mpos_rt), str(cy_mp + cy_dl * HDGuns.GUN_SCALE)])
+	# 腰射位偏移 + 腰射转角（外观验收 R2 清单 3、独立终审清单 3「腰射图鼓面读不出」）：
+	# 静态口径 + 运行时口径（见段首注释与 hd_guns.gd KIT_HIP_OFF / KIT_HIP_ROT 头注）
+	var cy_hk: Vector3 = HDGuns._hip_off("ash12")   # 此刻环境变量 = "cyclone,"
+	var cy_rk_r: Vector3 = HDGuns._hip_rot("ash12")
+	OS.set_environment("HD_M14_MODS", "")
+	var cy_h0: Vector3 = HDGuns._hip_off("ash12")
+	var cy_r0r: Vector3 = HDGuns._hip_rot("ash12")
+	OS.set_environment("HD_M14_MODS", "cyclone,")
+	var cy_ho: Vector3 = HDGuns._hip_off("m4a1")
+	var cy_ro: Vector3 = HDGuns._hip_rot("m4a1")
+	var cy_hoff: Vector3 = HDGuns.KIT_HIP_OFF["ash12"] as Vector3
+	var cy_roff: Vector3 = HDGuns.KIT_HIP_ROT["ash12"] as Vector3
+	check("腰射位偏移静态口径：ash12+cyclone = KIT_HIP_OFF · 卸=零 · 表外的枪恒零",
+		cy_hk == cy_hoff and cy_h0 == Vector3.ZERO and cy_ho == Vector3.ZERO
+			and cy_hoff.y >= 0.03 and cy_hoff.y <= 0.08,
+		"kit=%s stock=%s m4a1=%s" % [str(cy_hk), str(cy_h0), str(cy_ho)])
+	check("腰射转角静态口径：ash12+cyclone = KIT_HIP_ROT（只偏航、内撇 ≤15°）· 卸=零 · 表外的枪恒零",
+		cy_rk_r == cy_roff and cy_r0r == Vector3.ZERO and cy_ro == Vector3.ZERO
+			and cy_roff.x == 0.0 and cy_roff.z == 0.0
+			and cy_roff.y > 0.0 and cy_roff.y <= 15.0,
+		"kit=%s stock=%s m4a1=%s" % [str(cy_rk_r), str(cy_r0r), str(cy_ro)])
+	var cy_g: Dictionary = main.guns._cur_gun()
+	if str(cy_g.get("id", "")) == "ash12" and not main.guns._aiming:
+		for i in 40:
+			main.guns.update(1.0 / 60.0)   # 让后坐/换弹残余偏移衰减归零
+		var cy_h: Node3D = cy_g.get("holder")
+		check("腰射位偏移/转角运行时：在场 ash12 枪架记 hip_off+hip_rot，空闲腰射位 = GUN_HIP_POS + 表值、转角 = GUN_HIP_ROT + 表值",
+				(cy_g.get("hip_off", Vector3.INF) as Vector3) == cy_hoff
+				and cy_h.position.distance_to(HDGuns.GUN_HIP_POS + cy_hoff) < 0.004
+				and (cy_g.get("hip_rot", Vector3.INF) as Vector3) == cy_roff
+				and cy_h.rotation_degrees.distance_to(HDGuns.GUN_HIP_ROT + cy_roff) < 0.02,
+				"pos=%s expect=%s rot=%s ads=%.4f reload=%.2f" % [str(cy_h.position),
+				str(HDGuns.GUN_HIP_POS + cy_hoff), str(cy_h.rotation_degrees),
+				main.guns._ads, main.guns.reloading])
+	else:
+		check("腰射位偏移运行时（当前枪非 ash12 或在瞄——本项未跑，按失败计）", false,
+			"cur=%s aiming=%s" % [str(cy_g.get("id", "")), str(main.guns._aiming)])
+	if cy_rk != null:
+		cy_rk.free()
+	OS.set_environment("HD_M14_MODS", cy_env_bak)   # 夹具复位（= stash 当前态）
+	# 存档往返：cyclone 读回不丢（读档过滤走 GUN_MODS 五表）· 非法 id 被滤
+	var f_cy := FileAccess.open(HDData.SAVE_PATH, FileAccess.WRITE)
+	f_cy.store_string(JSON.stringify({"v": 2, "cash": 500,
+		"m14_mods": ["cyclone", "zzz_bad"]}))
+	f_cy.close()
+	var st_cy := HDStash.new()
+	check("存档往返：cyclone 读回不丢 · 非法 id 被滤",
+		st_cy.m14_mods_on("cyclone") and not st_cy.m14_mods_on("zzz_bad")
+			and st_cy.m14_mods == ["cyclone"] and st_cy.mods_key_of("ash12") == "cyclone",
+		str(st_cy.m14_mods))
+	main.stash.save()   # 写回测试主档
+	# M14 扩容匣护栏：本次改了进场装填（enter 走 _mag_cap(gid)）、换弹加时、换弹进度
+	# 三处共用分支——全文此前没有 extmag 断言，这里锁住 30 发 / 2.6s / 进度即时起步
+	main.stash.m14_mods.erase("extmag")
+	main.stash.cash = 99999
+	check("M14 扩容匣护栏：购扩容匣（同链）", main.stash.buy_m14_mod("extmag")
+		and main.stash.m14_mods_on("extmag"))
+	main.stash.set_ammo("m14", int(HDData.RESERVE["m14"]))
+	main._start_mission({"primary": "m14", "secondary": "pistol"})
+	await frames(8)
+	check("M14 扩容匣护栏：进场实装 30 发（enter 走 _mag_cap(gid)）",
+		main.guns._mag_cap() == 30 and main.guns.ammo == 30,
+		"cap=%d ammo=%d" % [main.guns._mag_cap(), main.guns.ammo])
+	check("M14 装配键含 extmag（槽内快照 == _mods_key）",
+		main.stash.mods_key_of("m14").split(",").has("extmag")
+			and main.guns._mods_key("m14").split(",").has("extmag")
+			and str(main.guns._guns["primary"].get("mods_key", "")) == main.guns._mods_key("m14"),
+		"stash=[%s] slot=[%s]" % [main.stash.mods_key_of("m14"),
+			str(main.guns._guns["primary"].get("mods_key", ""))])
+	main.guns.ammo = 10
+	main.guns.start_reload()
+	var cy_rl_m: float = main.guns.reloading
+	check("M14 扩容匣换弹 2.2+0.4=2.6s（共用分支未改坏）",
+		absf(main.guns.reloading - 2.6) < 1e-6, "reloading=%.3f" % main.guns.reloading)
+	for i in 12:
+		main.guns.update(1.0 / 60.0)
+	check("M14 扩容匣换弹进度即时起步", main.guns.reloading < cy_rl_m
+		and main.guns._reload_off.length() > 0.0,
+		"reloading=%.3f rl0=%.3f off=%.4f" % [main.guns.reloading, cy_rl_m,
+			main.guns._reload_off.length()])
+	main.guns.reloading = 0.0   # 夹具复位：取消换弹
+	main.guns._reload_total = 0.0
+	if not cy_extmag_bak:
+		main.stash.m14_mods.erase("extmag")   # 夹具复位（进段前未购 → 回未购）
+	main._sync_m14_mods_env()
+	# 夹具复位（硬要求）：cyclone 清出后回原厂——否则「新枪账本」口径（ash12 实装
+	# == 20）与 510rpm 断言在插段/复跑时被污染；同时验证卸件重挂
+	main.stash.m14_mods.erase("cyclone")
+	main._sync_m14_mods_env()
+	main.stash.set_ammo("ash12", int(HDData.RESERVE["ash12"]))
+	main._start_mission({"primary": "ash12", "secondary": "pistol"})
+	await frames(8)
+	check("cyclone 清出后回原厂（20 发 · cd 0.1176 · 枪模按空键重挂）",
+		main.guns._mag_cap() == 20 and main.guns.ammo == 20
+			and absf(main.guns._cd_after_shot() - 0.1176) < 1e-6
+			and str(main.guns._guns["primary"].get("mods_key", "")) == ""
+			and (main.guns._guns["primary"]["holder"] as Node3D).get_instance_id() != cy_hid1,
+		"cap=%d ammo=%d cd=%.4f key=[%s]" % [main.guns._mag_cap(), main.guns.ammo,
+			main.guns._cd_after_shot(), str(main.guns._guns["primary"].get("mods_key", ""))])
+	check("夹具复位：cyclone 不在表、不在环境变量",
+		not main.stash.m14_mods.has("cyclone")
+			and OS.get_environment("HD_M14_MODS").find("cyclone") == -1
+			and main.stash.mods_key_of("ash12") == "",
+		"mods=%s env=[%s]" % [str(main.stash.m14_mods), OS.get_environment("HD_M14_MODS")])
+	# 卸件后预览键跟着变（尾段回空 → 预览重挂原厂）
+	main.lobby._update_preview("ash12")
+	check("卸件后大厅预览缓存键跟着变（尾段回空）",
+		str(main.lobby._pv_key) == cy_pvk.substr(0, cy_pvk.length() - "cyclone".length()),
+		"key=%s" % str(main.lobby._pv_key))
+	# 还原本段动过的经济夹具（现金/备弹/弹种），写盘
+	main.stash.cash = cy_cash_bak
+	main.stash.set_ammo("ash12", cy_ash_ammo_bak)
+	main.stash.set_ammo("m14", cy_m14_ammo_bak)
+	if cy_kind_bak == null:
+		main.stash.ammo_kind.erase("ash12")
+	else:
+		main.stash.ammo_kind["ash12"] = str(cy_kind_bak)
+	main.stash.save()
 	# m250 550rpm（2026-10-19 用户定案 cd 0.1091 精确对齐 desc）+ 扳机延迟
 	# 0.5s（2026-10-24 用户定案 trigger_delay）：首发出弹在 0.5s 蓄力后，
 	# 5s 按压实测 = 1 + floor(4.5/0.1091) ≈ 42 发；松开再按重新蓄满

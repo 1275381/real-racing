@@ -208,7 +208,65 @@ func _shoot_gun(gid: String) -> int:
 	await frames(2)
 	await _wait_draw()
 	await _shot(_out_path(gid, "side_l"))
-	_pose(h, fit * 0.6, -0.18, 0.0, 0.0, 70.0)
+	# 顶视取景（2026-12-21 ASH-12 弹鼓套件独立终审「俯视图里弹鼓被机匣完全挡住且
+	# 被画框下沿裁掉」）：挂了专属配件、且枪身局部包围盒底下探过 -0.17（holder
+	# 尺；ASH-12 原厂匣底 -0.140 不触发，60 发弹鼓 -0.188 触发）时改用「整枪入画」
+	# 的 55° 俯拍、绕枪斜 30°——弹鼓盘面法线朝枪身横向：正俯拍下盘面侧立、只
+	# 露两道轮缘弧，斜 30° 才看得到鼓面；贴身 70° 俯拍则整鼓被裁在画外。合距
+	# 按包围盒在 55° 俯角下的屏向投影反算，对焦点取包围盒中心。其余枪沿用原机位
+	# 零改动
+	# 「挂了专属配件」按本枪算（2026-12-21 主会话复核）：HD_GALLERY_MODS 对多枪
+	# 连拍里的每一把都生效，_mods 非空不代表这把枪挂了件——只有 _mods 里有 id
+	# 落在该枪专属表（Guns.mods_of_gun）才算；没有专属表的枪（asval/mk47…）恒走
+	# 原机位
+	var own_mod := false
+	for mid in _mods:
+		if Guns.mods_of_gun(gid).has(str(mid)):
+			own_mod = true
+	var lab := _gun_local_aabb(h)
+	if own_mod and lab.position.y < -0.17:
+		# 合距/抬升按「包围盒 8 角投影」反算：相机近（≈0.6m）透视强，枪尾离相机近、
+		# 投影下沉——按中心对焦会整枪下坠出画。合距取 8 角投影纵向半幅 ≤392px 的最小
+		# 值，抬升取投影上下沿对称的解
+		var trot := Basis.from_euler(Vector3(deg_to_rad(55.0), deg_to_rad(30.0), 0.0))
+
+		var tctr: Vector3 = lab.get_center()
+		var tcs: Array[Vector3] = []
+		for i in 8:
+			tcs.append(trot * (lab.position + Vector3(lab.size.x * float(i & 1),
+					lab.size.y * float((i >> 1) & 1), lab.size.z * float((i >> 2) & 1)) - tctr))
+		var tpx: float = 405.0 / HALF_FOV_TAN
+		var tdt := 0.95
+		var tlift := 0.0
+		var tdi := 40
+		while tdi <= 95:
+			var td := float(tdi) * 0.01
+			var ttop := -1e9
+			var tbot := 1e9
+			var tit := 0.0
+			var tib := 0.0
+			for c in tcs:
+				var tiz: float = 1.0 / (td - c.z)
+				var v: float = c.y * tiz
+				if v > ttop:
+					ttop = v
+					tit = tiz
+				if v < tbot:
+					tbot = v
+					tib = tiz
+			var tlv: float = -(ttop + tbot) / (tit + tib)
+			if (ttop + tlv) * tit * tpx <= 392.0:
+				tdt = td
+				tlift = tlv
+				break
+			tdi += 1
+		# 参数序照 _pose_focus 签名 (dist, lift, xoff, yaw, pitch, focus)：yaw 30° / pitch 55°，
+		# 与上面 trot 的一致（2026-12-21 代码复审：此前写反成 yaw 0° / pitch 30°，实拍是从枪尾
+		# 正后方看，合距/抬升却按 55°/30° 反算——机位与构图两边不对齐）
+		_pose_focus(h, tdt, tlift, 0.0, 30.0, 55.0, tctr)
+
+	else:
+		_pose(h, fit * 0.6, -0.18, 0.0, 0.0, 70.0)
 	await frames(2)
 	await _wait_draw()
 	await _shot(_out_path(gid, "top"))

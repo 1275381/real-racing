@@ -510,6 +510,32 @@ const SR25_MODS := {
 		"burst_gap_to": 0.1, "mag_to": 45, "recoil_mul_to": 0.45},
 }
 
+## ASH-12 专属配件（2026-12-20 用户定案「强化高速旋风导气」，₵9800）：装上即生效，
+## 不做 B 键模式切换（照 SR25 全自动套件链）。用户定案原话（需求口径）：
+## 「射速 510→1200发每分（伤害不变）· 弹匣自动换 60 发弹鼓（换弹 +0.8s）·
+## 旋风导气箍改装」。存储复用 stash.m14_mods 数组（id 全局唯一，buy/owns 链同源）；
+## 表字段约定（hd_guns 消费）：
+##   cd_to = 装上后的开火间隔覆写秒（0.05 = 1200 发每分；_cd_after_shot）
+##   mag_to = 装上后的弹匣容量覆写（60 发弹鼓；_mag_cap——进场装填/换弹补弹/
+##            没弹自动换弹同一出处）
+##   recoil_mul_to = 装上后的后坐乘数，两轴同乘（try_fire）。取值依据：每秒后坐
+##            冲量与原厂持平 = 510/1200 = 0.425（原厂 8.5 发/秒 × 单发后坐 ≈ 装后
+##            20 发/秒 × 0.425），照 SR25 套件 recoil_mul_to 先例（射速转换套件
+##            自带制退补偿）；不补的话每秒后坐冲量是原厂的 1200/510 ≈ 2.35 倍
+##   reload_add = 换弹加时秒（弹鼓比原厂大弧匣多 0.8s；start_reload）——新字段：
+##            此前四张专属表都没有换弹加时字段，M14 扩容匣的 +0.4 是
+##            hd_guns.start_reload 里的字面量
+## 伤害不变：上方 ash12 表条目 dmg 56.0 不动（配件只覆写节拍/弹容/后坐/换弹）；
+## 备弹 RESERVE['ash12']=80 不动（弹鼓只改单匣容量，进场弹匣照旧免费装满）。
+## 命名旁注（2026-12-21 考证员结论）：三角洲无同名配件（最接近的是 M700 的
+## 「HVK旋风强化导气」与腾龙「新式高速导气箍」两族），现实 ASh-12.7 是短后坐
+## 原理无导气系统——本件是游戏虚构件，名字与数值以用户定案为准
+const ASH12_MODS := {
+	"cyclone": {"name": "ASH-12 强化高速旋风导气", "price": 9800,
+		"desc": "射速 510→1200发每分（伤害不变）· 弹匣自动换 60 发弹鼓（换弹 +0.8s）· 旋风导气箍改装",
+		"cd_to": 0.05, "mag_to": 60, "recoil_mul_to": 0.425, "reload_add": 0.8},
+}
+
 ## 骨架狙击枪托（2026-10-29 deltaforcetools 烽火地带数据考证「骨架狙擊槍托」，
 ## 站内 ID 34703；deltaforce.th.gl 797 件索引无同名条目故属性以前者为准）：
 ## sniper 专属一体式骨架镂空托（黑色哑光聚合物、0.1kg 轻量、可快拆、交易所在售）
@@ -521,6 +547,38 @@ const SKEL_STOCK := {
 		"desc": "操控速度 +10% · 后坐力 -10%（开镜使用为主，腰射让位）",
 		"ads_mul": 1.10, "recoil_mul": 0.90},
 }
+
+## 枪 → 专属配件表映射（2026-12-21 ASH-12 旋风导气接入时立的单一出处）：此前没有
+## 这张表，各处各自硬编码四表清单（hd_stash 读档过滤 / buy_m14_mod 查表链 /
+## hd_lobby ⑤区分组）——每加一张表就要同步改四五处，漏一处就是 hd_stash 读档
+## 注记记的那类事故（买了读回即丢 / 按钮永远提示现金不足）。新代码一律调
+## mods_of_gun / mod_def。「单一出处」只管表与映射这两行——加一张专属表还要同步
+## 另外三处（它们按枪 id / 配件 id 分流，本表管不到）：① hd_lobby 交易行⑤区
+## 分组列表（mod_groups）；② hd_guns 的数值与摆位分支（_cd_after_shot 射速 /
+## _mag_cap 弹容 / try_fire 后坐 / start_reload 换弹加时 / _hip_off·_hip_rot
+## 腰射摆位）；③ 造型件（hd_gun_ar.gd 对应枪的解锁分支 + _ar_mag_of 的手锚与
+## 掉落替身尺寸）
+const GUN_MODS := {
+	"m14": M14_MODS,
+	"mk4": MK4_MODS,
+	"sr25": SR25_MODS,
+	"sniper": SKEL_STOCK,
+	"ash12": ASH12_MODS,
+}
+
+
+## 该枪的专属配件表；无专属表的枪返回空字典（调用方直接取键，不必先判空）
+static func mods_of_gun(gid: String) -> Dictionary:
+	return (GUN_MODS as Dictionary).get(gid, {})
+
+
+## 专属配件定义按 id 查（五表合一；id 全局唯一，查无返回空字典）
+static func mod_def(mid: String) -> Dictionary:
+	for tbl in GUN_MODS.values():
+		var md: Dictionary = (tbl as Dictionary).get(mid, {})
+		if not md.is_empty():
+			return md
+	return {}
 
 
 ## 大战场兵种配发枪械（不进枪械店）
