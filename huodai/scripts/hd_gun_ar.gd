@@ -2387,10 +2387,11 @@ static func _ar_ash12(mats: Dictionary, root: Node3D) -> void:
 					cm_c, Vector3(7.0 * float(i), 0, 0), 0.0008, 2)
 	else:
 		# 局内枪架走「可拆弹鼓」（hd_guns._mount_slot 经 _ar_build_ex 传
-		# _ash12_drum_detached）：枪身只留弹匣井套，颈座 + 鼓体由
-		# ash12_drum_detached 另建、挂换弹动画节点；预览/探针/静态工厂照常整枪
-		_ar_ash12_drum(mats, mag,
-				ASH12_DRUM_WELL if bool(mats.get("_ash12_drum_detached", false)) else ASH12_DRUM_FULL)
+		# _ash12_drum_detached）：枪身不建鼓（原厂弹匣井是枪身件，照常在），弹鼓由
+		# ash12_drum_detached 另建、挂换弹动画节点；预览/探针/静态工厂照常整枪。
+		# 鼓与枪身之间没有任何套件自加的连接件（2026-12-22 用户定案「增高架去掉」）
+		if not bool(mats.get("_ash12_drum_detached", false)):
+			_ar_ash12_drum(mats, mag)
 		_ar_ash12_cyclone(mats, root)
 
 
@@ -2404,12 +2405,16 @@ static func _ar_ash12(mats: Dictionary, root: Node3D) -> void:
 ##   按面积 ∝ N·p² 等比换算到 60 发 12.7×55 → 151~156mm——两者同量级，取外径
 ##   0.165（153mm）；
 ## - 落位（2026-12-21 用户定案「弹鼓的弹匣颈那里不用加长，直接放到弹匣井就可以
-##   了」——推翻独立终审的「鼓吊在输弹塔后下方」方案，输弹塔/喉口/卡笋整段撤掉）：
-##   鼓轴沿枪身横向 X，鼓心枪身局部 (0,-0.1785,0.20) = 容器局部 (0,-0.1205,0)——
-##   正对井心、鼓顶 y -0.094 切井套底，中间只留 18mm 短颈座接平井套底与弧形鼓顶。
-##   与枪身不穿插：握把底盖后角 (y -0.116, z 0.134) 到鼓心 0.091 > 轮缘 0.0845
-##   （间隙 6mm）；井后下体/枪托下沿 y ≥ -0.049，高出鼓顶 45mm。鼓底 y -0.263
-##   （比原厂匣底 -0.234 垂 2.9cm；上一版吊在塔下时 -0.3105）
+##   了」→ 2026-12-22 追加「我让你把弹鼓的增高架去掉」——鼓与枪身之间套件自加的
+##   件一件不留：输弹塔/喉口/卡笋/颈座/井套全部撤掉，弹鼓直接顶到原厂弹匣井底）：
+##   鼓轴沿枪身横向 X，鼓心枪身局部 (0,-0.176,0.20) = 容器局部 (0,-0.118,0)——正对
+##   原厂弹匣井（枪身件 rec 0.058×0.080×0.098 @ (0,-0.052,0.20)，井底 y -0.092），
+##   鼓顶 y -0.0915 压进井底 0.5mm。与枪身不穿插：握把底盖后角 (y -0.116, z 0.134)
+##   到鼓心 0.0892 > 轮缘 0.0845（间隙 4.7mm——再抬 3mm 以上就碰握把底盖，所以鼓
+##   只能顶到这里）；井后下体/枪托下沿 y ≥ -0.049，高出鼓顶 42mm。鼓底 y -0.2605
+##   （比原厂匣底 -0.234 垂 2.7cm）。鼓顶是弧的，井底前后缘（z 0.151/0.249）处鼓面
+##   比井底低 17mm，侧视有两道月牙缝——这是圆鼓直接顶平井底的本来形状，不另加件去
+##   填（用户要的就是「不加架子」；我曾留 18mm 颈座 + 井套被用户判为增高架）
 ## 为什么这样做形：三角洲没有 ASH-12 弹鼓（现实 ASh-12.7 也只有 10/20 发盒匣），本件
 ## 是工程原创。第二轮验收判「6 辐条 + 12 减重孔 + 分段蓝环」读成汽车轮毂盖，改照
 ## 真实弹鼓的读法（RPD 鼓盖同心压筋 / DP 弹盘一圈小孔 / 鼓身卷制铆钉 / 汤普森鼓
@@ -2425,47 +2430,23 @@ static func _ar_ash12(mats: Dictionary, root: Node3D) -> void:
 ## - 输弹塔「黑段 + 白箍 + 银段三截，像原匣没拆干净」：那截黑段是原厂弹匣井本身
 ##   （枪身件 rec 0.058×0.080×0.098 @ (0,-0.052,0.20)），用银色井套（每边大 2mm）
 ##   包住，塔体从井底一通到鼓体，去掉白箍，正面出一道亮钢卡笋——井口到鼓是一整件
-##   （2026-12-21 用户定案后塔/喉口/卡笋整段撤掉，井套保留，见「落位」）
+##   （历史方案；2026-12-21/22 用户定案后塔/喉口/卡笋/颈座/井套全部撤掉，见「落位」）
 ## - 上弦摇柄保留「转轴座对准轮毂中心 + 过中心双臂 + 加粗柄头」（汤普森 C 鼓背面
 ##   上弦扳手的读法）
-## 弹鼓件的三种建法（_ar_ash12_drum 的 part）：
-##   FULL = 弹匣井套 + 颈座 + 鼓体（整枪：预览/探针/静态工厂都走这个）
-##   WELL = 只建井套（局内「可拆弹鼓」的枪身——井套包的是枪身原厂弹匣井，换弹时
-##          留在枪上；颈座 + 鼓体由 ash12_drum_detached 另建挂换弹动画节点）
-##   ASSY = 只建颈座 + 鼓体（可拆弹鼓装配件）
-const ASH12_DRUM_FULL := 0
-const ASH12_DRUM_WELL := 1
-const ASH12_DRUM_ASSY := 2
-
-
-## part 见 ASH12_DRUM_* 三态注释；三种建法共用下面这一份坐标
-static func _ar_ash12_drum(mats: Dictionary, mag: Node3D, part := ASH12_DRUM_FULL) -> void:
-	var drs: StandardMaterial3D = mats["drumsteel"]   # 深灰钢（鼓腰/井套/颈座/凸台）
+## 只建鼓体，坐标是容器 mag_ash12 局部（整枪构建与可拆装配件 ash12_drum_detached
+## 共用这一份；局内「可拆弹鼓」的枪身不调本函数——见 _ar_ash12 的 cyclone 分支）
+static func _ar_ash12_drum(mats: Dictionary, mag: Node3D) -> void:
+	var drs: StandardMaterial3D = mats["drumsteel"]   # 深灰钢（鼓腰/凸台）
 	var drf: StandardMaterial3D = mats["drumface"]    # 中灰钢鼓面（比鼓体亮一档）
 	var cyc: StandardMaterial3D = mats["cycsteel"]    # 钛白亮钢（轮缘/螺栓头/轮毂盖）
 	var blu: StandardMaterial3D = mats["cycblue"]     # 套件强调蓝（轮毂蓝环 + 鼓腰蓝带）
 	var rec: StandardMaterial3D = mats["dark"]        # 近黑（沉孔/圆孔/铆钉/摇柄头/一字槽）
-	# 弹匣井套：包住原厂弹匣井（枪身局部 y -0.092..-0.012 = 容器局部 -0.034..+0.046），
-	# 每边大 2mm；上段藏进机匣、下段露出（鼓顶就切在井套底 y -0.094）
-	if part != ASH12_DRUM_ASSY:
-		GUN_LIB.chamfer_box(mag, drs, Vector3(0.062, 0.084, 0.102),
-				Vector3(0, 0.006, 0), Vector3.ZERO, 0.0025, 6)
-	if part == ASH12_DRUM_WELL:
-		return
-	# 短颈座（2026-12-21 用户定案「弹鼓的弹匣颈那里不用加长，直接放到弹匣井就可以
-	# 了」——上一版输弹塔 + 喉口把鼓吊在井下 47mm 处，已整段撤掉）：鼓顶直接切到
-	# 井套底（容器局部 y -0.036），只留这一圈 18mm 的唇口把平的井套底和弧形的鼓顶
-	# 接上——鼓顶是弧的，井套前后缘（z ±0.051）处鼓面还在 y -0.053，没有座会露出
-	# 两道月牙缝；座底 y -0.054 落在鼓面（|z| 0.04 处 y -0.046）以内不悬空。
-	# 座只盖鼓顶 ±40mm：鼓腰蓝带是整圈，绕过鼓顶的两小段在座前后自然露出
-	GUN_LIB.chamfer_box(mag, drs, Vector3(0.060, 0.018, 0.080),
-			Vector3(0, -0.045, 0), Vector3.ZERO, 0.002, 6)
-	# 弹鼓主体：命名节点 ash12_drum 原点 = 鼓轴心（容器局部 (0,-0.1205,0) =
-	# 枪身局部 (0,-0.1785,0.20)——正对井心，鼓顶 y -0.094 切井套底），下列坐标都
-	# 以鼓心为原点、鼓轴沿 X
+	# 弹鼓主体：命名节点 ash12_drum 原点 = 鼓轴心（容器局部 (0,-0.118,0) =
+	# 枪身局部 (0,-0.176,0.20)——正对原厂弹匣井，鼓顶 y -0.0915 压进井底 0.5mm），
+	# 下列坐标都以鼓心为原点、鼓轴沿 X
 	var drum := Node3D.new()
 	drum.name = "ash12_drum"
-	drum.position = Vector3(0, -0.1205, 0)
+	drum.position = Vector3(0, -0.118, 0)
 	mag.add_child(drum)
 	# 鼓体「外圈薄盘 + 中段收腰」：两端外径 0.165 的薄盘各 13mm + 中段外径 0.156
 	# 的收腰筒 78mm，总厚 0.102
@@ -2519,8 +2500,6 @@ static func _ar_ash12_drum(mats: Dictionary, mag: Node3D, part := ASH12_DRUM_FUL
 	# 鼓腰铆钉两排×16（卷制钢板接缝铆钉：径向朝外的近黑小柱，分列蓝带两侧，
 	#   3/4 机位沿腰读成两排点）
 	for i in 16:
-		if i == 0 or i == 1 or i == 15:  # 颈座盖住的三个位（鼓顶 0°/±22.5°，|z| ≤ 0.04）
-			continue
 		var rv := deg_to_rad(22.5 * float(i))
 		for rx in [-0.026, 0.026]:
 			GUN_LIB.barrel(drum, rec, 0.003, 0.0044,
@@ -2550,7 +2529,7 @@ static func _ar_ash12_drum(mats: Dictionary, mag: Node3D, part := ASH12_DRUM_FUL
 
 
 ## 可拆弹鼓装配件（2026-12-21 主会话复核补修）：局内换弹动画节点下挂的弹鼓整体
-## ——颈座 + 鼓体（不含弹匣井套，见 ASH12_DRUM_ASSY）。
+## ——只有鼓体，鼓与枪身之间没有任何套件自加的连接件（2026-12-22 用户定案）。
 ## 节点原点与容器 mag_ash12 同位（件坐标与 _ar_ash12_drum 同一份代码，不存在两套
 ## 数值），挂载变换由 hd_guns._attach_drum_assy 负责；静置位必须与「烤进枪身」时
 ## 逐值相同（回归锁两态包围盒）。
@@ -2561,7 +2540,7 @@ static func _ar_ash12_drum(mats: Dictionary, mag: Node3D, part := ASH12_DRUM_FUL
 static func ash12_drum_detached(mats: Dictionary) -> Node3D:
 	var assy := Node3D.new()
 	assy.name = "ash12_drum_assy"
-	_ar_ash12_drum(mats, assy, ASH12_DRUM_ASSY)
+	_ar_ash12_drum(mats, assy)
 	return assy
 
 

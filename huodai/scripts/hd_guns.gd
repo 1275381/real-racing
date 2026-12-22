@@ -4680,7 +4680,7 @@ func _drum_fall_mesh() -> CylinderMesh:
 
 
 ## 可拆弹鼓装配件挂到动画匣节点下（_mount_slot 的 drum_detached 分支，2026-12-21）：
-## 装配件由 AR_LIB.ash12_drum_detached 按容器 mag_ash12 局部坐标建（颈座 + 鼓体），
+## 装配件由 AR_LIB.ash12_drum_detached 按容器 mag_ash12 局部坐标建（只有鼓体），
 ## 先照整枪同款 merge_unibody 合成单网格（材质克隆关深度测试——vm 世界契约一致），
 ## 再算挂载变换——容器局部点 c 的枪架局部 = (c + ASH12_MAG_POS + Δ)×GUN_SCALE
 ## （枪身根缩放 GUN_SCALE、子件出厂平移 Δ），动画匣节点静置在「表值 pos +
@@ -6525,7 +6525,7 @@ static func _ar_build(id: String) -> Node3D:
 
 
 ## _ar_build 的带参版（2026-12-21）：drum_detached = ASH-12 旋风导气套件的局内枪架
-## 走「可拆弹鼓」——枪身只留弹匣井套，弹鼓整体由 _mount_slot 另建挂换弹动画节点
+## 走「可拆弹鼓」——枪身不建鼓（原厂弹匣井是枪身件，照常在），弹鼓整体由 _mount_slot 另建挂换弹动画节点
 ## （见 _attach_drum_assy）。其余枪/路径恒 false，_ar_build 的签名与行为逐字不变
 static func _ar_build_ex(id: String, drum_detached := false) -> Node3D:
 	var bl := _bl_gun(id)
@@ -6659,13 +6659,13 @@ static func _ar_mag_of(id: String) -> Dictionary:
 			# 修正，回归「弹鼓换弹手锚」同式）：_mount_slot 把动画匣节点挂在「表值 pos +
 			# Δ×GUN_SCALE」（_mount_slot 的 mag_pos += hold_off），握匣点 = 该节点 +
 			# HAND_GRIP_OFF（_update_reload_hand），换回建枪坐标 = (pos + Δ×0.62 +
-			# HAND_GRIP_OFF) ÷ 0.62 − Δ。取握匣点 = 鼓心 (0,-0.1785,0.20)（2026-12-21
-			# 用户定案：弹匣颈不加长、弹鼓直接贴弹匣井——鼓心正对井心、鼓顶切井套底）
-			# 反推锚 = (0,-0.0557,0.094)。size=鼓外包（厚 0.138 含摇柄 × 轮缘外径
-			# 0.169 × 0.169，枪身局部原值 = ash12_drum 节点包围盒实测
-			# -0.0606..0.0775 / ±0.0845）——鼓形掉落替身同尺寸（_drum_fall_mesh）
+			# HAND_GRIP_OFF) ÷ 0.62 − Δ。取握匣点 = 鼓心 (0,-0.176,0.20)（2026-12-21/22
+			# 用户定案：弹匣颈不加长、增高架去掉——弹鼓直接顶到原厂弹匣井底，鼓与枪身
+			# 之间无任何套件自加的连接件）反推锚 = (0,-0.0542,0.094)。size=鼓外包（厚
+			# 0.138 含摇柄 × 轮缘外径 0.169 × 0.169，枪身局部原值 = ash12_drum 节点包围盒
+			# 实测 -0.0606..0.0775 / ±0.0845）——鼓形掉落替身同尺寸（_drum_fall_mesh）
 			if OS.get_environment("HD_M14_MODS").contains("cyclone"):
-				return {"pos": Vector3(0.0, -0.0557, 0.094),
+				return {"pos": Vector3(0.0, -0.0542, 0.094),
 					"size": Vector3(0.138, 0.169, 0.169), "show": false}
 			return {"pos": Vector3(0.0, -0.079, 0.073),
 				"size": Vector3(0.054, 0.155, 0.102), "show": false}
