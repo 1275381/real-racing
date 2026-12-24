@@ -1870,7 +1870,7 @@ func _run() -> void:
 	#     已改弹药经济：首次进弹药经济一次性送满额，此后只买不送）
 	for gid in ["mp5", "p90", "uzi", "vector", "m4a1", "akm", "scarh", "m14",
 			"m250", "mp7", "asval", "k416", "an94", "sr25", "k437", "qcq171",
-			"tenglong", "ash12", "qjb201", "mcxlt", "m3", "ar57", "mk47"]:
+			"tenglong", "ash12", "qjb201", "mcxlt", "m3", "ar57", "mk47", "kc17"]:
 		var gi: Dictionary = Guns.gun_by_id(gid)
 		main._start_mission({"primary": gid, "secondary": "pistol"})
 		await frames(8)
@@ -2110,10 +2110,11 @@ func _run() -> void:
 	#     逐把枪身根总顶点 ≥ 8× 低模基线（走
 	#     hd_guns._ar_build 分发入口，含 mag_stanag/mag_banana/mag_wide/
 	#     mag_dmr/mag_val/mag_k416/mag_an94/mag_sr25/mag_k437/mag_tenglong/
-	#     mag_ash12/mag_mcxlt/mag_ar57/mag_mk47 独立命名弹匣节点；POLY_MIN/
-	#     POLY_BASE 见 HDGunLib——门槛与 mk4 同口径 = 盒×24 + 柱×57 的 8 倍）
+	#     mag_ash12/mag_mcxlt/mag_ar57/mag_mk47/mag_kc17 独立命名弹匣节点；POLY_MIN/
+	#     POLY_BASE 见 HDGunLib——门槛与 mk4 同口径 = 盒×24 + 柱×57 的 8 倍；
+	#     kc17 5.45×39mm 三角洲 S5 KC17 突击步枪 2026-12-24 并册）
 	for gid in ["m4a1", "akm", "scarh", "m14", "asval", "k416", "an94", "sr25",
-			"k437", "tenglong", "ash12", "mcxlt", "ar57", "mk47"]:
+			"k437", "tenglong", "ash12", "mcxlt", "ar57", "mk47", "kc17"]:
 		var ar_root: Node3D = HDGuns._ar_build(gid)
 		var ar_verts: int = GUN_LIB.count_vertices(ar_root)
 		check("步枪 %s 高模顶点 ≥ POLY_MIN（8× 基线）" % gid,
@@ -2828,6 +2829,133 @@ func _run() -> void:
 	check("MK47 口径铭牌数据链（caliber_of=7.62×39mm）",
 		Guns.caliber_of("mk47") == "7.62×39mm",
 		"mk47=%s" % Guns.caliber_of("mk47"))
+
+	# 27o. KC17 商店枪专项（2026-12-24 并册·三角洲 S5「破壁」赛季在册 AR，
+	#      原型 AM-17 紧凑型突击步枪 5.45×39mm；册属步枪 AR_IDS，几何体在
+	#      hd_gun_ar.gd _ar_kc17）：照 27n MK47 段写法（变量带 kc17 前缀）——
+	#      ① 独立命名弹匣锚 mag_kc17 在枪身根下（AK 式前弯 30 发匣，换弹手沿
+	#        mag_of 锚跟随的契约件，#27 循环只查 mag_* 存在性，这里锁名）
+	#      ② 弹匣井建模件在根下，井心 (0,-0.00825,-0.0950)
+	#      ③ 下插匣节点 = 井口匣顶 (0,-0.0194,-0.1126) Rx8.64：第 0 段顶面四角
+	#        全在井体盒内（匣顶隐入井内、不悬空），匣体穿过井底面向下伸出
+	#      ④ 换弹手锚 (0,-0.023,-0.116)：握匣点（运行时口径：表值 pos +
+	#        Δ×GUN_SCALE + HAND_GRIP_OFF，再换回建枪坐标）落在弹匣包围盒内
+	#      ⑤ 简介「740发每分」与 cd 换算一致 ±1% + 伤害 48 + 甲伤 48
+	#      ⑥ 全自动缺省（auto 不写 = true）+ 弹匣 30 + 商店表在册可购
+	#      ⑦ 备弹/购弹双表在表（RESERVE 150 发 / AMMO_PRICE ₵6）
+	#      ⑧ 后坐表 RECOIL [0.20,0.08,0.11] + 枪声调音表 SHOT_TUNE 在位 +
+	#        持握锚 HOLD_DELTA (0,0.0118,-0.0476) 在位（Δ + grip_hold 顶锚 =
+	#        MK4 基准——29c 全枪册 ±1.5mm 断言的表侧同源值）
+	#      ⑨ grip_hold 命名锚建模在位（顶锚 (0,-0.0338,0.0458)，子树带建模件）
+	#      ⑩ 高模顶点红线 POLY_MIN["kc17"]=60288（238 盒 + 32 柱/环 → 基线
+	#        7536 ×8；逐行清点见 HDGunLib 注；#27 循环之外的专项锁）
+	#      ⑪ 初速 mv=575（img_05/img_04 面板直读）+ 口径铭牌数据链
+	#        caliber_of("kc17")=="5.45×39mm"
+	var kc17_root: Node3D = HDGuns._ar_build("kc17")
+	var kc17_mag: Node = kc17_root.find_child("mag_kc17", true, false)
+	check("KC17 独立命名弹匣锚点 mag_kc17 在根下", kc17_mag != null,
+		"node=%s" % (kc17_mag.name if kc17_mag != null else "无"))
+	check("KC17 弹匣井建模件在根下（井心 (0,-0.00825,-0.0950)——三处连坐之井）",
+		kc17_mag != null and _m47_mesh_near(kc17_root, Vector3(0, -0.00825, -0.0950)),
+		"well=%s" % str(_m47_mesh_near(kc17_root, Vector3(0, -0.00825, -0.0950))))
+	var kc17_mag_ok: bool = kc17_mag != null \
+			and (kc17_mag as Node3D).position.distance_to(Vector3(0, -0.0194, -0.1126)) <= 0.002 \
+			and ((kc17_mag as Node3D).rotation_degrees - Vector3(8.64, 0, 0)).length() <= 0.05
+	# 第 0 段顶面四角（匣节点局部 x ±0.015 / y +0.006 / z -0.0374、+0.0386）→ 枪身根坐标
+	var kc17_top_ok: bool = kc17_mag_ok
+	var kc17_top_txt: String = ""
+	if kc17_mag != null:
+		var kc17_mt: Transform3D = (kc17_mag as Node3D).transform
+		for kc17_c in [Vector3(-0.015, 0.006, -0.0374), Vector3(0.015, 0.006, -0.0374),
+				Vector3(-0.015, 0.006, 0.0386), Vector3(0.015, 0.006, 0.0386)]:
+			var kc17_p: Vector3 = kc17_mt * kc17_c
+			# 井体盒（hd_gun_ar _ar_kc17 ⑦）：x ±0.022 / y -0.028~0.0115 / z -0.150~-0.040
+			var kc17_in: bool = absf(kc17_p.x) <= 0.022 \
+					and kc17_p.y >= -0.028 and kc17_p.y <= 0.0115 \
+					and kc17_p.z >= -0.150 and kc17_p.z <= -0.040
+			kc17_top_txt += "(%.4f,%.4f)%s " % [kc17_p.y, kc17_p.z, "内" if kc17_in else "外"]
+			kc17_top_ok = kc17_top_ok and kc17_in
+	check("KC17 下插匣节点=井口 (0,-0.0194,-0.1126) Rx8.64 + 匣顶四角全在井体盒内（匣顶隐入井内不悬空）",
+		kc17_top_ok, "pos=%s top=[%s]" % [str((kc17_mag as Node3D).position) if kc17_mag != null else "无节点", kc17_top_txt])
+	var kc17_mbb: AABB = HDGuns._aabb_in(kc17_root, kc17_root) if kc17_mag == null \
+			else HDGuns._aabb_in(kc17_mag as Node3D, kc17_root)
+	check("KC17 匣体穿过井底：匣包围盒顶高于井底面 ≥5mm、匣底在井底面下 ≥50mm（下插匣非贴片）",
+		kc17_mag != null and kc17_mbb.end.y >= -0.028 + 0.005 and kc17_mbb.position.y <= -0.028 - 0.05,
+		"bb=%s" % str(kc17_mbb))
+	var kc17_mo: Dictionary = HDGuns._ar_mag_of("kc17")
+	var kc17_mp: Vector3 = kc17_mo.get("pos", Vector3.INF)
+	check("KC17 换弹手锚 mag_of=(0,-0.023,-0.116)（三处连坐之手锚 = 握持点×0.62 − HAND_GRIP_OFF）",
+		kc17_mp.distance_to(Vector3(0, -0.023, -0.116)) <= 0.002,
+		"pos=%s" % str(kc17_mo.get("pos", "缺")))
+	# 握匣点换回建枪坐标（运行时口径，同 ash12 段）：_mount_slot 把换弹手锚节点挂在
+	# 「表值 pos + Δ×GUN_SCALE」、握匣点 = 该节点 + HAND_GRIP_OFF，枪身根缩放 0.62
+	var kc17_dl: Vector3 = HDGuns.HOLD_DELTA["kc17"] as Vector3
+	var kc17_gp: Vector3 = (kc17_mp + kc17_dl * HDGuns.GUN_SCALE + HDGuns.HAND_GRIP_OFF) \
+			/ HDGuns.GUN_SCALE - kc17_dl
+	check("KC17 握匣点落在弹匣包围盒内（六向余量 ≥4mm）",
+		kc17_mag != null and kc17_mbb.size != Vector3.ZERO and kc17_mbb.grow(-0.004).has_point(kc17_gp),
+		"grip=(%.4f,%.4f) bb=%s" % [kc17_gp.y, kc17_gp.z, str(kc17_mbb)])
+	kc17_root.free()
+	var kc17_def: Dictionary = Guns.gun_by_id("kc17")
+	var kc17_rpm := 60.0 / float(kc17_def["cd"])
+	check("KC17 简介射速 740发每分与 cd 换算一致（±1%，img_05 面板直读）+ 伤害 48 + 甲伤 48",
+		str(kc17_def["desc"]).contains("740发每分")
+			and absf(kc17_rpm - 740.0) / 740.0 <= 0.01
+			and is_equal_approx(float(kc17_def["dmg"]), 48.0)
+			and kc17_def.has("ad") and int(kc17_def["ad"]) == 48,
+		"cd=%s rpm=%.1f dmg=%s ad=%s" % [str(kc17_def["cd"]), kc17_rpm,
+			str(kc17_def.get("dmg", "缺")), str(kc17_def.get("ad", "缺"))])
+	check("KC17 全自动缺省 + 弹匣 30 + 无特殊机制字段 + 商店表在册可购",
+		bool(kc17_def.get("auto", true)) and int(kc17_def["mag"]) == 30
+			and not kc17_def.has("cd_profile") and not kc17_def.has("burst")
+			and not kc17_def.has("trigger_delay")
+			and not Guns.shop_gun_by_id("kc17").is_empty(),
+		"auto=%s mag=%s shop=%s" % [str(kc17_def.get("auto")),
+			str(kc17_def.get("mag")), str(not Guns.shop_gun_by_id("kc17").is_empty())])
+	check("KC17 备弹/购弹双表在表（5.45×39 弹族 150 发 ×₵6 与 an94 同档）",
+		(HDData.RESERVE as Dictionary).has("kc17")
+			and (HDData.AMMO_PRICE as Dictionary).has("kc17")
+			and int(HDData.RESERVE["kc17"]) == 150
+			and int(HDData.AMMO_PRICE["kc17"]) == 6,
+		"reserve=%s price=%s" % [str(HDData.RESERVE.get("kc17", "缺")),
+			str(HDData.AMMO_PRICE.get("kc17", "缺"))])
+	var kc17_rc: Array = (HDGuns.RECOIL as Dictionary).get("kc17", [])
+	check("KC17 后坐表 RECOIL 落位 [0.20,0.08,0.11] + 枪声调音表 SHOT_TUNE 在位",
+		kc17_rc.size() == 3 and is_equal_approx(float(kc17_rc[0]), 0.20)
+			and is_equal_approx(float(kc17_rc[1]), 0.08)
+			and is_equal_approx(float(kc17_rc[2]), 0.11)
+			and (HDAudio.SHOT_TUNE as Dictionary).has("kc17"),
+		"recoil=%s tune=%s" % [str(kc17_rc), str((HDAudio.SHOT_TUNE as Dictionary).has("kc17"))])
+	check("KC17 持握锚 HOLD_DELTA 表值在位（(0,0.0118,-0.0476)；Δ+grip_hold 顶锚 = MK4 基准 ±1.5mm）",
+		HDGuns.HOLD_DELTA.has("kc17")
+			and (HDGuns.HOLD_DELTA["kc17"] as Vector3).distance_to(
+				Vector3(0, 0.0118, -0.0476)) <= 0.0005
+			and ((HDGuns.HOLD_DELTA["kc17"] as Vector3) + Vector3(0, -0.0338, 0.0458)).distance_to(
+				Vector3(0, -0.022, -0.0018)) <= 0.0015,
+		"delta=%s" % str(HDGuns.HOLD_DELTA.get("kc17", "缺")))
+	var kc17_hold: Node3D = HDGuns._ar_build("kc17")
+	var kc17_grip: Node = kc17_hold.find_child("grip_hold", true, false)
+	var kc17_gn: int = 0
+	if kc17_grip != null:
+		kc17_gn = (kc17_grip as Node3D).find_children("*", "MeshInstance3D", true, false).size()
+	check("KC17 grip_hold 命名锚建模在位（顶锚 (0,-0.0338,0.0458)；子树建模件 ≥5）",
+		kc17_grip != null
+			and (kc17_grip as Node3D).position.distance_to(
+				Vector3(0, -0.0338, 0.0458)) <= 0.0015
+			and kc17_gn >= 5,
+		"grip=%s meshes=%d" % [str((kc17_grip as Node3D).position) if kc17_grip != null else "无节点", kc17_gn])
+	var kc17_verts: int = GUN_LIB.count_vertices(kc17_hold)
+	check("KC17 高模顶点 ≥ POLY_MIN 60288（238 盒 + 32 柱/环 → 基线 7536 ×8）",
+		kc17_verts >= int(GUN_LIB.POLY_MIN["kc17"]),
+		"verts=%d min=%d base=%d" % [kc17_verts, int(GUN_LIB.POLY_MIN["kc17"]),
+			int(GUN_LIB.POLY_BASE["kc17"])])
+	kc17_hold.free()
+	check("KC17 初速 mv=575（三角洲面板口径 img_05/img_04 直读）",
+		is_equal_approx(float(kc17_def.get("mv", 0.0)), 575.0),
+		"mv=%s" % str(kc17_def.get("mv")))
+	check("KC17 口径铭牌数据链（caliber_of=5.45×39mm）",
+		Guns.caliber_of("kc17") == "5.45×39mm",
+		"kc17=%s" % Guns.caliber_of("kc17"))
 
 	# 28. 高模顶点红线：旧五枪（pistol/smg/rifle/shotgun/sniper，原
 	#     _build_gun_visual 内联 BoxMesh 分支高模重建）逐把枪身根总顶点
@@ -4742,6 +4870,32 @@ func _run() -> void:
 	main.guns.update(1.0 / 60.0)
 	check("mk47 长程射速达表值 625rpm（7.62×39 中口径慢节拍档）",
 		absf(m47_shots - 52.1) <= 2.2, "shots=%d/300帧（5s）" % m47_shots)
+	# kc17 740rpm（2026-12-24 并册·img_05 面板直读，cd 0.081081 ≈ 4.86 帧/发
+	# 结转冷却）：无扳机延迟纯全自动；满弹 30 进场（默认 30 发 AK 弯匣容量）+
+	# 5s 按压实测期望 740×5/60 ≈ 61.7 发
+	main._start_mission({"primary": "kc17", "secondary": "pistol"})
+	await frames(8)
+	check("kc17 满弹 30 进场（默认 30 发 AK 弯匣容量）",
+		main.guns.ammo == 30 and main.guns._mag_cap() == 30,
+		"ammo=%d cap=%d" % [main.guns.ammo, main.guns._mag_cap()])
+	main.guns.ammo = 999
+	main.guns.update(1.0 / 60.0)
+	Input.action_press("hd_fire")
+	main.guns.update(1.0 / 60.0)
+	var kc17_first: int = 999 - main.guns.ammo
+	Input.action_release("hd_fire")
+	check("kc17 按下当帧即出弹（无扳机延迟纯全自动）", kc17_first >= 1,
+		"first_frame_shots=%d" % kc17_first)
+	main.guns.ammo = 999
+	main.guns.update(1.0 / 60.0)
+	Input.action_press("hd_fire")
+	for i in 300:
+		main.guns.update(1.0 / 60.0)
+	Input.action_release("hd_fire")
+	var kc17_shots: int = 999 - main.guns.ammo
+	main.guns.update(1.0 / 60.0)
+	check("kc17 长程射速达表值 740rpm（5.45×39 高射速小口径档）",
+		absf(kc17_shots - 61.7) <= 2.2, "shots=%d/300帧（5s）" % kc17_shots)
 	# 其余枪零延迟抽查：rifle 按下当帧即出弹（trigger_delay 缺省 0）
 	main._start_mission({"primary": "rifle", "secondary": "pistol"})
 	await frames(8)
@@ -5265,7 +5419,8 @@ func _run() -> void:
 	# 在 desc 里不邻「发每分」不参与机读，档案位校验见 27c）、mcxlt
 	# 0.0714→840.3 vs「840」（S8 季中调整后档）、m3 0.0619→969.3 vs「970」、
 	# ar57 0.0632→949.4 vs「950」（用户定案 950、面板 900 注明）、
-	# mk47 0.096→625.0 vs「625」（img_03 面板直读精确换算）
+	# mk47 0.096→625.0 vs「625」（img_03 面板直读精确换算）、kc17 0.081081→740.0
+	# vs「740」（img_05 面板直读）
 	var rpm_re := RegEx.new()
 	rpm_re.compile("(\\d+)发每分")
 	var rpm_bad: Array = []
@@ -5277,7 +5432,7 @@ func _run() -> void:
 		var actual := 60.0 / float(g_def["cd"])
 		if absf(actual - claim) / claim > 0.01:
 			rpm_bad.append("%s %.1f≠%.0f" % [str(g_def["id"]), actual, claim])
-	check("desc「N发每分」与 cd 换算一致（±1%，十六处 m250/mp7/m14/asval/k416/an94/sr25/k437/qcq171/tenglong/ash12/qjb201/mcxlt/m3/ar57/mk47）", rpm_bad.is_empty(),
+	check("desc「N发每分」与 cd 换算一致（±1%，十七处 m250/mp7/m14/asval/k416/an94/sr25/k437/qcq171/tenglong/ash12/qjb201/mcxlt/m3/ar57/mk47/kc17）", rpm_bad.is_empty(),
 		str(rpm_bad))
 	# 切枪不继承冷却：狙击开一枪（cd 1.2）→ 切副枪 fire_cd 清零
 	main._start_mission({"primary": "sniper", "secondary": "pistol"})

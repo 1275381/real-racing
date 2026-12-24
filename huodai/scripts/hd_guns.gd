@@ -419,6 +419,13 @@ const RECOIL := {
 	# 0.07 与 akm 档之间——中口径连发仍有推背感）；水平漂移 0.12（7.62×39
 	# 弹侧冲比 5.56 宽一档、AR 托直线抵肩压住——官方「后坐力较大」落位）
 	"mk47": [0.22, 0.08, 0.12],
+	# kc17 5.45×39mm 紧凑突击步枪（2026-12-24 商店枪·三角洲 S5「破壁」KC17，
+	# 原型 AM-17，740rpm 全自动/单发）：5.45 小口径低冲量——单发上顶 0.20
+	# （比 akm 0.24 低一档、比 5.56 的 k416 0.17 高：三角洲面板后坐力控制
+	# 53 < AKM 同级，紧凑短托抵肩更硬）；连发累增 0.08（740rpm 高射速冲量
+	# 密集，取 AR 档中位）；水平漂移 0.11（ref img_10 弹道：整体向右上爬、
+	# 前几发偏右——比 k416 0.09 多一档，改装后聚拢）
+	"kc17": [0.20, 0.08, 0.11],
 }
 
 var player           # HDPlayer（鸭子类型：读 cam/dead，写 recoil_pitch/recoil_yaw/ads/zoom）
@@ -4274,6 +4281,7 @@ func _finish_gun(root: Node3D, gun_id: String, anchor: Vector3) -> Node3D:
 			or gun_id == "m3"
 			or gun_id == "ar57"
 			or gun_id == "mk47"
+			or gun_id == "kc17"
 			or gun_id == "shotgun"
 			or gun_id == "fs12"
 			or gun_id == "awm"
@@ -5369,6 +5377,11 @@ const HOLD_DELTA := {
 	# （AR 式握把与 k416/k437/tenglong/ash12/mcxlt/ar57 同锚，29c 持握锚
 	# ±1.5mm 断言同链）
 	"mk47": Vector3(0, 0.008, -0.0768),
+	# kc17 精算：Δ = MK4 基准 (0,-0.022,-0.0018) − hd_gun_ar _ar_kc17 握把
+	# 顶锚 grip(pos=(0,-0.0338,0.0458)) = (0, -0.022+0.0338, -0.0018-0.0458)
+	# （握把顶锚按 img_01 握把上沿量取，与 AR 档 0.075 不同锚；29c 持握锚
+	# ±1.5mm 断言同链）
+	"kc17": Vector3(0, 0.0118, -0.0476),
 	"knife": Vector3(0, -0.038, -0.0118),   # 匕首：grip_hold 锚(0,0.016,0.01)→MK4 基准(0,-0.022,-0.0018)
 	"pistol": Vector3(0, -0.0263, -0.0348),
 	"smg": Vector3(0, 0.0190, -0.1321),
@@ -6458,7 +6471,7 @@ static func _add_grip(parent: Node3D, pos: Vector3, mat: Material,
 	return mi
 
 const AR_IDS := ["m4a1", "akm", "scarh", "m14", "asval", "k416", "an94", "sr25",
-		"k437", "tenglong", "ash12", "mcxlt", "ar57", "mk47"]
+		"k437", "tenglong", "ash12", "mcxlt", "ar57", "mk47", "kc17"]
 # m14（2026-10 商店枪 M14 射手步枪）：官方考证 DMR 并入步枪册——几何体在
 # hd_gun_ar.gd _ar_m14（HDGunLib 高模件，枪体量比 SCAR-H 更长）
 # asval（2026-10 商店枪 AS Val 特种突击步枪）：官方考证 9×39mm 亚音速一体
@@ -6509,6 +6522,14 @@ const AR_IDS := ["m4a1", "akm", "scarh", "m14", "asval", "k416", "an94", "sr25",
 # 12°+四段 15° 大弧弯匣 mag_mk47 独立命名节点 / AR 伸缩托+握把〕+ AK 式
 # 大拨杆快慢机 + 前后小型机械瞄具立轨 + M-LOK 双排减重槽护木 + 斜切消焰
 # 器；纯全自动不带 cd_profile/burst/trigger_delay）
+# kc17（2026-12-24 商店枪 KC17 突击步枪）：三角洲 S5「破壁」赛季在册 AR
+# （原型 AM-17 紧凑型突击步枪，5.45×39mm）并入步枪册——几何体在
+# hd_gun_ar.gd _ar_kc17（HDGunLib 高模件，★紧凑 AK 系短管轮廓〔大平面方形
+# 机匣 + 真镂空双排长槽聚合物护木 + 贯通皮卡汀尼导轨 37 齿 + 折叠护耳
+# 准星/梯形照门座 + 鸟笼消焰器短枪管 + AK 式前弯 30 发匣 mag_kc17 独立命名
+# 节点 + 套管式方箱枪托 + 带拇指托握把〕+ AK 式大拨杆快慢机 D 形座；纯全
+# 自动不带 cd_profile/burst/trigger_delay；换弹手锚/井心/匣节点三处同源，
+# 见 _ar_mag_of["kc17"] 与 HOLD_DELTA 注）
 
 
 ## id 是否属于步枪册（_build_gun_visual 的分发判据）
@@ -6708,6 +6729,19 @@ static func _ar_mag_of(id: String) -> Dictionary:
 			# 替身缩放基准，含弧前偏外包盒）
 			return {"pos": Vector3(0.0, -0.099, -0.111),
 					"size": Vector3(0.059, 0.210, 0.080), "show": false}
+		"kc17":
+			# ★ AK 式前弯 30 发弹匣（mag_kc17 独立命名节点 @(0,-0.0194,-0.1126)
+			# Rx8.64，10 段折角 2.5° 累进到 22.5° 弧向前）：真匣是枪身建模件，
+			# 动画匣隐（照 akm/mk47「匣形由枪身件表达」先例）；pos=换弹手锚，
+			# 与握持点同源：建枪坐标握持点 G = 节点 + Rx(8.64)·(0,-0.10906,
+			# -0.00985) = (0,-0.12574,-0.13872)（匣身中段、匣轴面上，匣轴随
+			# img 行扫后移 1.6mm 同步），_mount_slot 把动画匣节点挂在
+			# 「表值 pos + Δ×GUN_SCALE」、握匣点 = 节点 + HAND_GRIP_OFF，枪身
+			# 根缩放 0.62 + 子节点出厂平移 Δ → pos = G×0.62 − HAND_GRIP_OFF
+			# = (0,-0.02296,-0.11601)；size=匣外形（掉匣替身缩放基准：建枪
+			# 坐标包围盒 x ±0.017 / y -0.2257~-0.0079 / z -0.2179~-0.0681）
+			return {"pos": Vector3(0.0, -0.023, -0.116),
+					"size": Vector3(0.034, 0.218, 0.150), "show": false}
 	return {}
 
 
@@ -6807,6 +6841,15 @@ static func _ar_scope_anchor(id: String) -> Vector3:
 			# 通用 else 挂载（红点/全息 + 增高架生态自动可装——严禁 sr25 式
 			# pass 分支吞镜）
 			return Vector3(0.112, -0.06, -0.605)
+		"kc17":
+			# (my, mz, fz) = 镜座安装面高 0.0727（贯通顶轨楔齿尖 0.07275——轨顶
+			# 高出枪膛轴 0.060，比 k416 0.083 低一档的紧凑轨）/ 镜体中心 z -0.09
+			# （机匣中前段轨位：前让位拉机柄 z -0.19、后让位照门座 z 0.014；
+			# img_02/03 红点/全息即挂此段）/ 前准星 z -0.354（护木前段轨上立起
+			# 的护耳准星柱）——前准星 + 后梯形照门座均为考证建模件（img_01），
+			# iron 不叠兜底机瞄片，见 _finish_gun；改装镜走通用 else 挂载
+			# （红点/全息 + 增高架生态自动可装——严禁 sr25 式 pass 分支吞镜）
+			return Vector3(0.0727, -0.09, -0.354)
 	return Vector3(0.085, -0.1, -0.42)   # 兜底 = M7 机瞄位
 
 

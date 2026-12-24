@@ -474,6 +474,21 @@ const GUNS := [
 	{"id": "mk47", "name": "MK47 突击步枪", "desc": "伤害 40 · 全自动 625发每分 · 20 发 · 7.62×39mm · AK 机匣+AR 上机匣混血/大弧度弯匣/AR 伸缩托", "price": 3600, "mv": 715,
 		"dmg": 40.0, "cd": 0.096, "mag": 20, "reload": 2.1, "pellets": 1,
 		"spread": 0.015, "range": 250.0, "ad": 41},
+	# KC17（2026-12-24 商店枪·三角洲 S5「破壁」KC17 突击步枪，原型 AM-17 紧凑型
+	# 5.45×39mm）：面板照录（out/ref_gun/kc17/features.md——img_05 国服裸枪面板
+	# + img_04/img_09 国际服面板）——甲伤 48、射速 740 发每分、容量 30、枪口
+	# 初速 575 米每秒、全自动·单发、优势射程 55 米；本作数值：伤害 48 =
+	# 用户指令定值（用户原话「基础伤害48，加伤48」；三角洲面板肉伤是 31
+	# 〔2025-12-19 由 30 上调〕，与用户值不一致——按用户数值实现，要照面板
+	# 改只动 dmg 这一个数）；cd 0.081081 = 60÷740；reload 2.0 紧凑 AK 弯匣换弹档（mk47
+	# 2.1 与 akm 之间）；spread 0.014 紧凑短管；price 3600 赛季新 AR 高档
+	# （mk47 同档；交易行实时约 25.1 万哈夫币为本作经济折算参考，无法直折 ₵
+	# 体系，推断项如实注明）；备弹/单价见 hd_data RESERVE/AMMO_PRICE（5.45×39
+	# 弹族照 7.62 档取 6——推断项）；后坐 RECOIL 见 hd_guns；枪声 SHOT_TUNE
+	# 见 hd_audio
+	{"id": "kc17", "name": "KC17 突击步枪", "desc": "伤害 48 · 全自动 740发每分 · 30 发 · 5.45×39mm · AM-17 血统紧凑型 · 双排长槽护木/贯通导轨/套管枪托/AK 弯匣", "price": 3600, "mv": 575,
+		"dmg": 48.0, "cd": 0.081081, "mag": 30, "reload": 2.0, "pellets": 1,
+		"spread": 0.014, "range": 250.0, "ad": 48},
 ]
 
 ## M14 专属配件解锁态（2026-10 用户定案）：护木（GRIPS 表 GripMods 生效
@@ -635,6 +650,9 @@ const CALIBER := {
 	"awm": ".338 Lapua Magnum",   # 三角洲 AWM（官网简介「.338 Lapua Magnum 弹药」）
 	"mk47": "7.62×39mm",     # 三角洲 MK47（img_01 介绍卡头栏「7.62毫米子弹」
 			# + img_03 满改面板口径——CMMG Mutant 系 7.62×39mm 混血枪）
+	"kc17": "5.45×39mm",     # 三角洲 KC17（features.md：IMFDB「AM-17, 2019 model」
+			# 5.45x39mm + orzice 可用子弹列表 BS/BT/PS… + Shacknews「chambered in
+			# 5.45x39mm rounds」）
 }
 
 
