@@ -4414,11 +4414,17 @@ func _scope_visual(parent: Node3D, kind: String, top_y: float, mid_z: float,
 	var dk: StandardMaterial3D = mk.call(Color(0.13, 0.14, 0.16))
 	var st: StandardMaterial3D = mk.call(Color(0.36, 0.39, 0.44))
 	var gm: StandardMaterial3D = mk.call(Color(0.15, 0.55, 0.75), 1.4)
-	# 无框红点镜专用：淡青透明玻璃（alpha 0.2 / 双面 / 近镜面反射）+ 自发光红点
-	var gl: StandardMaterial3D = mk.call(Color(0.7, 0.95, 0.95, 0.2))
+	# 无框红点镜专用玻璃：烟青半透（alpha 0.24 / 单面 / 近镜面反射）+ 自发光红点。
+	# 2026-12-25 用户报告「无框瞄具不透明」修复：旧版淡青 0.7/0.95 + 双面——枪模
+	# 迁入 own_world_3d 后玻璃被 vm 补光打到近白，双面各叠一次 = 窗上约 36% 白雾，
+	# 开镜读成一块灰白不透明板（实拍正视雾度 +0.12，对「玻璃全透」参考图逐像素差；
+	# 真实装配与靶场临时件两条路一样）。改暗青单面：正视只余约 -0.09 的烟青着色
+	# （靶道/假人清晰可见），腰射侧看仍是青玻璃片（实测 V0 +0.123 / 单面旧色
+	# +0.056 / 暗青 α0.30 -0.110 / 暗青 α0.40 -0.164）
+	var gl: StandardMaterial3D = mk.call(Color(0.16, 0.30, 0.33, 0.24))
 	gl.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	gl.cull_mode = BaseMaterial3D.CULL_DISABLED
-	gl.roughness = 0.05
+	gl.cull_mode = BaseMaterial3D.CULL_BACK   # 单面：双面会把同一像素叠两次雾度
+	gl.roughness = 0.06
 	gl.metallic = 0.0
 	var rd: StandardMaterial3D = mk.call(Color(1.0, 0.16, 0.1), 5.0)
 	var box := func(sz: Vector3, pos: Vector3, m: StandardMaterial3D) -> void:
@@ -4530,7 +4536,7 @@ func _scope_visual(parent: Node3D, kind: String, top_y: float, mid_z: float,
 						win_cy + RD_WIN_H * 0.5 - 0.0035, win_z), dk)
 				box.call(Vector3(0.052, 0.010, 0.012), Vector3(0,
 						top_y + 0.0205, win_z), dk)
-			# 玻璃窗：单片平玻璃 60×45×2mm，淡青透明双面——窗顶即 sight top
+			# 玻璃窗：单片平玻璃 60×45×2mm，烟青半透单面（见 gl 材质注）——窗顶即 sight top
 			# （全镜无任何件高于玻璃）
 			box.call(Vector3(RD_WIN_W, RD_WIN_H, 0.002), Vector3(0, win_cy,
 					win_z), gl)

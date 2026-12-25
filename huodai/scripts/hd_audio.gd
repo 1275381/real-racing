@@ -534,19 +534,74 @@ func play_step(loud: float, surface := "sand") -> void:
 	p.play()
 
 
-## 消音器枪声（第四阶段）：没有膛口爆裂与远场尾音，只剩一声闷「噗」+ 枪机金属
-## 咔嗒——低通噪声 0.12 s + 双分音瞬态；音量比原枪声低约 12 dB
-var _sup_stream: AudioStreamWAV
+## 消音器枪声（第四阶段；2026-12-25 用户反馈「消音器的听觉奇怪」重做）：按枪
+## 派生「消音档」——取该枪自己的四层配方改消音口径（见 sup_tune_of），同枪音色
+## 一脉相承（枪机声/枪体低频同源），只是没了膛口爆裂与余响。
+## 旧版全枪共用一条「两极低通气声噗 + 45ms 后纯音叮」：纯音瞬态读作电子「哔」，
+## 且消音的 KC17 / M14 / 手枪全是同一个声、和原枪声毫无血缘
+var _shots_sup: Dictionary = {}   # gun_id -> AudioStreamWAV（消音档，懒生成缓存）
 var _click_stream: AudioStreamWAV
 
-func play_shot_sup(_gun_id: String) -> void:
-	if _sup_stream == null:
-		_sup_stream = _make_sup()
+func play_shot_sup(gun_id: String) -> void:
 	var p := _next_player()
-	p.stream = _sup_stream
-	p.volume_db = linear_to_db(0.42) + randf_range(-1.0, 1.0)
-	p.pitch_scale = randf_range(0.93, 1.07)
+	p.stream = _shot_stream_sup(gun_id)
+	var tune: Dictionary = sup_tune_of(SHOT_TUNE.get(gun_id, SHOT_TUNE["rifle"]))
+	p.volume_db = linear_to_db(maxf(float(tune["gain"]) * 0.9, 0.05)) \
+			+ randf_range(-1.5, 1.5)
+	p.pitch_scale = randf_range(0.94, 1.06)
 	p.play()
+
+
+func _shot_stream_sup(gun_id: String) -> AudioStreamWAV:
+	if _shots_sup.has(gun_id):
+		var cached: AudioStreamWAV = _shots_sup[gun_id]
+		return cached
+	# 噪声纹理种子与原枪声错开（同枪两种声音不共用一条噪声实现）
+	var tune: Dictionary = sup_tune_of(SHOT_TUNE.get(gun_id, SHOT_TUNE["rifle"]))
+	var wav := _render_shot(tune, hash(gun_id) + 7919)
+	_shots_sup[gun_id] = wav
+	return wav
+
+
+## 消音档推导系数（逐层口径照 AS Val 一体消音器的专项调音——那是用户点名
+## 「注意声音」后手工调出来的全枪册唯一消音参考档；用 rifle 配方过一遍这套系数
+## 得到的数值与 asval 手调档逐项吻合：boom 130Hz/0.057s/0.66、tail 0.104s/0.17/
+## 0.15、click ×1.25、总增益 0.51 对 0.52）
+const SUP_MIX := {
+	"click_freq": 1.08,    # 机械瞬态略抬亮读「更脆」
+	"click_gain": 1.25,    # 枪机声不被消音器吸收；总响度压低后它是主认知线索
+	"puff_dur": 0.45,      # 膛口爆裂 → 闷噗：时长压到不足一半（亚音速弹没有爆响）
+	"puff_gain": 2.0,      # 闷噗走两极低通（≈1kHz 以下）能量小，补偿到可闻的「噗」
+	"boom_freq": 0.94,     # 消音器内腔共振：低频更沉稍长——「罐子里放炮」
+	"boom_dur": 1.10,
+	"boom_gain": 1.06,
+	"tail_dur": 0.40,      # 没有开阔膛口余响：短促闷收
+	"tail_bright": 0.45,
+	"tail_gain": 0.50,
+	"gain": 0.60,          # 总响度比原枪声低约 4.4dB（能量大头「爆裂」已拿掉）
+}
+
+
+## 原枪四层配方 → 消音档配方（纯函数；未知枪走 rifle 兜底，调用方先兜底再传）
+static func sup_tune_of(tune: Dictionary) -> Dictionary:
+	var click: Dictionary = tune["click"]
+	var crack: Dictionary = tune["crack"]
+	var boom: Dictionary = tune["boom"]
+	var tail: Dictionary = tune["tail"]
+	return {
+		"click": {"freq": float(click["freq"]) * float(SUP_MIX["click_freq"]),
+			"dur": float(click["dur"]),
+			"gain": float(click["gain"]) * float(SUP_MIX["click_gain"])},
+		"crack": {"dur": float(crack["dur"]) * float(SUP_MIX["puff_dur"]),
+			"gain": float(crack["gain"]) * float(SUP_MIX["puff_gain"]), "muffle": true},
+		"boom": {"freq": float(boom["freq"]) * float(SUP_MIX["boom_freq"]),
+			"dur": float(boom["dur"]) * float(SUP_MIX["boom_dur"]), "tri": float(boom["tri"]),
+			"gain": float(boom["gain"]) * float(SUP_MIX["boom_gain"])},
+		"tail": {"dur": float(tail["dur"]) * float(SUP_MIX["tail_dur"]),
+			"bright": float(tail["bright"]) * float(SUP_MIX["tail_bright"]),
+			"gain": float(tail["gain"]) * float(SUP_MIX["tail_gain"])},
+		"gain": float(tune["gain"]) * float(SUP_MIX["gain"]),
+	}
 
 
 ## 卡壳空击：干脆的单声金属咔哒
@@ -558,27 +613,6 @@ func play_click() -> void:
 	p.volume_db = linear_to_db(0.6)
 	p.pitch_scale = 1.0
 	p.play()
-
-
-func _make_sup() -> AudioStreamWAV:
-	var n := int(MIX_RATE * 0.16)
-	var data := PackedByteArray()
-	data.resize(n * 2)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 7741
-	var lp := 0.0
-	var lp2 := 0.0
-	var a := 1.0 - exp(-TAU * 1800.0 / MIX_RATE)
-	for i in n:
-		var t := float(i) / MIX_RATE
-		var x := rng.randf() * 2.0 - 1.0
-		lp += a * (x - lp)
-		lp2 += a * (lp - lp2)
-		var puff := lp2 * exp(-t * 38.0) * 2.4
-		var clack := (sin(TAU * 2300.0 * t) + 0.5 * sin(TAU * 5100.0 * t)) \
-				* exp(-maxf(t - 0.045, 0.0) * 160.0) * (0.35 if t > 0.045 else 0.0)
-		data.encode_s16(i * 2, int(clampf(puff + clack, -1.0, 1.0) * 30000.0))
-	return _raw_wav(data)
 
 
 func _make_click() -> AudioStreamWAV:
@@ -878,7 +912,14 @@ func _shot_stream(gun_id: String) -> AudioStreamWAV:
 	if _shots.has(gun_id):
 		var cached: AudioStreamWAV = _shots[gun_id]
 		return cached
-	var tune: Dictionary = SHOT_TUNE.get(gun_id, SHOT_TUNE["rifle"])
+	var wav := _render_shot(SHOT_TUNE.get(gun_id, SHOT_TUNE["rifle"]), hash(gun_id))
+	_shots[gun_id] = wav
+	return wav
+
+
+## 一份四层配方的渲染器（原枪声与消音档共用：消音档只是另一份 tune）。
+## tune.crack.muffle=true 时膛口层从「宽带爆裂」换成「两极低通闷噗 + 1.2ms 攻击沿」
+func _render_shot(tune: Dictionary, seed_v: int) -> AudioStreamWAV:
 	var click: Dictionary = tune["click"]
 	var crack: Dictionary = tune["crack"]
 	var boom: Dictionary = tune["boom"]
@@ -889,7 +930,7 @@ func _shot_stream(gun_id: String) -> AudioStreamWAV:
 	var buf := PackedFloat32Array()
 	buf.resize(n)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(gun_id)
+	rng.seed = seed_v
 	# --- ① click 击发机械瞬态：阻尼正弦双分音（基频 + 2.7× 泛音）——
 	#     单正弦太「纯」，双分音出金属拉栓的「锵」而非「哔」
 	var c_dur: float = float(click["dur"])
@@ -901,18 +942,24 @@ func _shot_stream(gun_id: String) -> AudioStreamWAV:
 		buf[i] += (sin(TAU * c_f * t) + sin(TAU * c_f * 2.7 * t) * 0.4) \
 				* env * float(click["gain"])
 	# --- ② crack 膛口爆裂：白噪声减一阶低通残差（≈1kHz 高通），1-4kHz
-	#     能量强调；攻击沿 4 个采样（0.2ms <1ms）——脆响全靠这道立起的沿
+	#     能量强调；攻击沿 4 个采样（0.2ms <1ms）——脆响全靠这道立起的沿。
+	#     消音档（muffle）：反过来取两极低通（≈1kHz 以下）+ 1.2ms 攻击沿——
+	#     消音器把膛口压差泄成短促闷「噗」，没有立起的沿
 	var k_dur: float = float(crack["dur"])
 	var k_n := int(MIX_RATE * k_dur)
 	var lp := 0.0
+	var lp2 := 0.0
 	var k := 1.0 - exp(-TAU * CRACK_HP_HZ / MIX_RATE)   # 一阶低通系数
+	var muffle := bool(crack.get("muffle", false))
 	for i in k_n:
 		var x := rng.randf() * 2.0 - 1.0
 		lp += (x - lp) * k
+		if muffle:
+			lp2 += (lp - lp2) * k
 		var t := float(i) / MIX_RATE
-		var atk := minf(t / 0.0002, 1.0)
+		var atk := minf(t / (0.0012 if muffle else 0.0002), 1.0)
 		var env := exp(-t * 6.9 / k_dur)
-		buf[i] += (x - lp) * env * atk * float(crack["gain"])
+		buf[i] += (lp2 if muffle else (x - lp)) * env * atk * float(crack["gain"])
 	# --- ③ boom 枪体低频：正弦/三角按 tri 比例混合（三角谐波多=重枪的
 	#     「捶胸」感），+4ms 起振与 crack 错峰；2ms 起振防低频猝发的「砰」杂音
 	var b_dur: float = float(boom["dur"])
@@ -957,9 +1004,7 @@ func _shot_stream(gun_id: String) -> AudioStreamWAV:
 	data.resize(n * 2)
 	for i in n:
 		data.encode_s16(i * 2, int(clampf(buf[i] * norm * g, -1.0, 1.0) * 31500.0))
-	var wav := _raw_wav(data)
-	_shots[gun_id] = wav
-	return wav
+	return _raw_wav(data)
 
 
 ## 命中 ding：1200Hz 正弦 0.06s，指数衰减出"叮"的金属感

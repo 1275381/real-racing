@@ -3807,10 +3807,12 @@ func _run() -> void:
 			float(shot_len["rifle"])])
 	# 每发随机：play_shot 轮走 _idx 前一位播放器——回读那个播放器的
 	# pitch_scale / volume_db 落不落在随机域
+	# _next_player 先取 _pool[_idx] 再自增：刚用的是「调用前的 _idx」那一台（旧写法取
+	# _idx-1 读到的是上一台——此前靠上一台恰好也是 rifle 档才没露馅，2026-12-25 消音
+	# 档断言按同款写法读到原枪声的音量才暴露）
 	var used_idx: int = audio._idx
 	audio.play_shot("rifle")
-	var used: AudioStreamPlayer = audio._pool[
-		(used_idx - 1 + audio._pool.size()) % audio._pool.size()]
+	var used: AudioStreamPlayer = audio._pool[used_idx % audio._pool.size()]
 	var rifle_gain: float = float(HDAudio.SHOT_TUNE["rifle"]["gain"])
 	var base_db: float = linear_to_db(maxf(rifle_gain * 0.9, 0.05))
 	check("play_shot 移调落随机域 [0.94,1.06]",
@@ -3818,6 +3820,100 @@ func _run() -> void:
 		"pitch=%.3f" % used.pitch_scale)
 	check("play_shot 音量抖动 ±1.5dB", absf(used.volume_db - base_db) <= 1.51,
 		"db=%.2f base=%.2f" % [used.volume_db, base_db])
+	# 29d2. 消音器枪声按枪派生（2026-12-25 用户反馈「消音器的听觉奇怪」）：旧版全枪
+	#       共用一条「气声噗 + 45ms 后纯音叮」——纯音瞬态读作电子哔，且与原枪声无
+	#       血缘。现在取该枪自己的四层配方改消音档（sup_tune_of，口径照 AS Val 一体
+	#       消音手调档）：① 与原枪声不同、更短、峰值更低（消音=安静）、过零率更低
+	#       （闷）；② 包络无二次突发（5ms 窗 RMS 峰值窗后不反超——旧纯音叮正是
+	#       45ms 处的第二峰）；③ 逐枪区分；④ 推导公式过 rifle 配方与 asval 手调档
+	#       吻合；⑤ play_shot_sup 拿到消音档流、音量按档位
+	var sup_guns: Array = ["kc17", "m14", "m4a1", "pistol", "rifle", "awm", "uzi"]
+	var sup_bad: Array = []
+	var sup_env_bad: Array = []
+	var sup_data: Dictionary = {}
+	for sg in sup_guns:
+		var n_wav: AudioStreamWAV = audio._shot_stream(sg)
+		var s_wav: AudioStreamWAV = audio._shot_stream_sup(sg)
+		sup_data[sg] = s_wav.data
+		var nb: PackedByteArray = n_wav.data
+		var sb: PackedByteArray = s_wav.data
+		if sb == nb or s_wav.get_length() >= n_wav.get_length():
+			sup_bad.append("%s 同原枪声/未缩短" % sg)
+			continue
+		var s_n := sb.size() / 2
+		var s_peak := 0.0
+		var s_zcr := 0
+		var prev := 0.0
+		var win := int(HDAudio.MIX_RATE * 0.005)   # 5ms 窗
+		var acc := 0.0
+		var env: Array = []
+		for i in s_n:
+			var v := float(sb.decode_s16(i * 2)) / 32768.0
+			s_peak = maxf(s_peak, absf(v))
+			if i > 0 and (v >= 0.0) != (prev >= 0.0):
+				s_zcr += 1
+			prev = v
+			acc += v * v
+			if (i + 1) % win == 0 or i + 1 == s_n:
+				env.append(sqrt(acc / float(win)))
+				acc = 0.0
+		var n_peak := 0.0
+		var n_zcr := 0
+		var n_prev := 0.0
+		for i in nb.size() / 2:
+			var nv := float(nb.decode_s16(i * 2)) / 32768.0
+			n_peak = maxf(n_peak, absf(nv))
+			if i > 0 and (nv >= 0.0) != (n_prev >= 0.0):
+				n_zcr += 1
+			n_prev = nv
+		var s_rate := float(s_zcr) / maxf(s_wav.get_length(), 0.001)
+		var n_rate := float(n_zcr) / maxf(n_wav.get_length(), 0.001)
+		if s_peak >= n_peak * 0.75:
+			sup_bad.append("%s 峰 %.2f≥原 %.2f×0.75" % [sg, s_peak, n_peak])
+		if s_rate >= n_rate:
+			sup_bad.append("%s 过零率 %.0f≥原 %.0f" % [sg, s_rate, n_rate])
+		var pk_i := 0
+		for e in env.size():
+			if float(env[e]) > float(env[pk_i]):
+				pk_i = e
+		for e2 in range(pk_i + 1, env.size()):
+			if float(env[e2]) > float(env[pk_i]) * 1.02:
+				sup_env_bad.append("%s 窗%d 反超" % [sg, e2])
+				break
+	check("消音枪声按枪派生：与原枪声不同、更短、更轻、更闷", sup_bad.is_empty(), str(sup_bad))
+	check("消音枪声包络无二次突发（旧版 45ms 纯音叮回归锁）", sup_env_bad.is_empty(),
+		str(sup_env_bad))
+	var sup_same: Array = []
+	for pr in [["kc17", "m14"], ["kc17", "m4a1"], ["m4a1", "pistol"]]:
+		if (sup_data[pr[0]] as PackedByteArray) == (sup_data[pr[1]] as PackedByteArray):
+			sup_same.append("%s=%s" % [pr[0], pr[1]])
+	check("消音枪声逐枪区分（两两样本不同）", sup_same.is_empty(), str(sup_same))
+	var d_rifle: Dictionary = HDAudio.sup_tune_of(HDAudio.SHOT_TUNE["rifle"])
+	var av_t: Dictionary = HDAudio.SHOT_TUNE["asval"]
+	check("消音档推导口径 = AS Val 一体消音手调档（boom/tail/总增益）",
+		absf(float((d_rifle["boom"] as Dictionary)["freq"])
+				- float((av_t["boom"] as Dictionary)["freq"])) < 2.0
+			and absf(float((d_rifle["tail"] as Dictionary)["dur"])
+				- float((av_t["tail"] as Dictionary)["dur"])) < 0.012
+			and absf(float(d_rifle["gain"]) - float(av_t["gain"])) < 0.04, str(d_rifle))
+	check("消音档膛口层为闷噗（muffle + 时长 < 原爆裂一半）",
+		bool((d_rifle["crack"] as Dictionary).get("muffle", false))
+			and float((d_rifle["crack"] as Dictionary)["dur"])
+				< float(HDAudio.SHOT_TUNE["rifle"]["crack"]["dur"]) * 0.5)
+	var sup_used_i: int = audio._idx
+	audio.play_shot_sup("kc17")
+	var sup_used: AudioStreamPlayer = audio._pool[sup_used_i % audio._pool.size()]
+	var sup_base_db: float = linear_to_db(
+			float(HDAudio.sup_tune_of(HDAudio.SHOT_TUNE["kc17"])["gain"]) * 0.9)
+	check("play_shot_sup 播放器拿到 KC17 消音档流 + 音量按档位",
+		sup_used.stream == audio._shot_stream_sup("kc17")
+		and absf(sup_used.volume_db - sup_base_db) <= 1.51,
+		"db=%.2f base=%.2f" % [sup_used.volume_db, sup_base_db])
+	check("消音档缓存幂等 + 未知枪走 rifle 兜底（同时长）",
+		audio._shot_stream_sup("kc17") == audio._shot_stream_sup("kc17")
+		and audio._shot_stream_sup("no_such_gun") != null
+		and audio._shot_stream_sup("no_such_gun").get_length()
+			== audio._shot_stream_sup("rifle").get_length())
 
 	# 29e. 点击=装备（用户「点击等于装备」）：出发页/改枪台行点击不再「只选中」——
 	#      合成左键点击直接沿既有确认链收敛：出发页当页枪行=选中+装入聚焦槽
@@ -5524,6 +5620,36 @@ func _run() -> void:
 		"aim0=%.4f aim1=%.4f rise=%.4f" % [aim0, aim1, aim1 - aim0])
 	check("增高架建模件在位（装/卸顶点差 >0）", v_yes > v_no,
 		"v_no=%d v_yes=%d" % [v_no, v_yes])
+	# 无框红点镜玻璃（2026-12-25 用户报告「无框瞄具不透明」）：烟青半透、单面、
+	# 暗色 albedo——枪模在 own_world_3d 里被 vm 补光打到近白，旧版淡青双面 = 窗上
+	# 36% 白雾（实拍正视雾度 +0.12）；锁住「透明 + 单面 + 暗青 + alpha ≤0.3」
+	var r_gl: Node3D = main.guns._build_gun_visual("rifle")
+	var gl_mat: StandardMaterial3D = null
+	var dot_mat: StandardMaterial3D = null
+	for mi_gl0 in r_gl.find_children("*", "MeshInstance3D", true, false):
+		var mi_gl := mi_gl0 as MeshInstance3D
+		if mi_gl.mesh == null:
+			continue
+		for s_gl in mi_gl.mesh.get_surface_count():
+			var m_gl: Material = mi_gl.mesh.surface_get_material(s_gl)
+			var sm_gl := m_gl as StandardMaterial3D
+			if sm_gl == null:
+				continue
+			if sm_gl.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+				gl_mat = sm_gl
+			elif sm_gl.emission_enabled and sm_gl.emission.r > 0.8 \
+					and sm_gl.emission.g < 0.4:
+				dot_mat = sm_gl
+	r_gl.free()
+	check("红点镜玻璃在位：半透 + 单面（双面同像素叠两次雾度）", gl_mat != null
+		and gl_mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA
+		and gl_mat.cull_mode == BaseMaterial3D.CULL_BACK,
+		gl_mat if null else "transp=%d cull=%d" % [gl_mat.transparency, gl_mat.cull_mode])
+	check("红点镜玻璃暗青低 alpha（被 vm 补光打不白）", gl_mat != null
+		and gl_mat.albedo_color.a <= 0.30 and gl_mat.albedo_color.r <= 0.25
+		and gl_mat.albedo_color.g <= 0.40 and gl_mat.albedo_color.b > gl_mat.albedo_color.r,
+		str(gl_mat.albedo_color) if gl_mat != null else "无玻璃")
+	check("红点镜内投影红点（自发光红）在位", dot_mat != null)
 	main.soldiers.frozen = false   # 恢复 AI tick
 	main.stash.toggle_riser("rifle")   # 夹具复位（卸下）
 	# 幻影后握把（2026-10-29 三角洲考证落地）：REAR_GRIPS 表 + per-gun
