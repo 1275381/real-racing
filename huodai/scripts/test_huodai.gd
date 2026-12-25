@@ -1770,6 +1770,168 @@ func _run() -> void:
 	check("靶场离场回大厅模式复位", main.mode == main.Mode.LOBBY
 			and main.lobby.lobby_visible)
 
+	# 10c2. 靶场自由选枪（2026-12-25 用户「在靶场能自由选枪，不用买了之后再装备才能
+	#       在靶场试枪」）：未拥有的枪点选即上手、练习弹满额；出发配装/持有/现金/
+	#       库存弹零改动；平板选枪页分组不重不漏、不超窗；重开靶场沿用、离场清记忆
+	var rp_own: Array = main.stash.guns_owned.duplicate()
+	var rp_lo: Dictionary = main.stash.loadout.duplicate()
+	var rp_cash: int = main.stash.cash
+	var rp_inv: Dictionary = main.stash.ammo_inv.duplicate()
+	for rp_g in ["kc17", "awm", "vector"]:
+		main.stash.guns_owned.erase(rp_g)
+	if not main.stash.guns_owned.has("rifle"):
+		main.stash.guns_owned.append("rifle")
+	main.stash.loadout = {"primary": "rifle", "secondary": "pistol"}
+	main._range_gun = ""
+	main._enter_range()
+	await frames(3)
+	check("靶场缺省用出发配装的主武器", main.guns.cur_id == "rifle"
+		and main._range_gun == "", "cur=%s" % main.guns.cur_id)
+	main._range_pick_gun("kc17")
+	await frames(2)
+	check("靶场选未拥有的 KC17 即上手（不用先买/装备；满匣 + 练习弹）",
+		main.guns.cur_id == "kc17" and main.guns.ammo == 30 and main.guns._mag_cap() == 30
+			and main.guns.reserve == main.RANGE_RESERVE,
+		"cur=%s ammo=%d cap=%d reserve=%d" % [main.guns.cur_id, main.guns.ammo,
+			main.guns._mag_cap(), main.guns.reserve])
+	check("试枪不动出发配装/持有/现金/库存弹",
+		str(main.stash.loadout.get("primary", "")) == "rifle"
+			and not main.stash.guns_owned.has("kc17") and main.stash.cash == rp_cash
+			and main.stash.ammo_inv == rp_inv,
+		"loadout=%s owned_kc17=%s cash=%d/%d" % [str(main.stash.loadout),
+			str(main.stash.guns_owned.has("kc17")), main.stash.cash, rp_cash])
+	main._range_pick_gun("awm")
+	await frames(2)
+	check("连换 AWM：枪模重建、弹匣按枪容量（5 发）", main.guns.cur_id == "awm"
+		and main.guns.ammo == 5 and main.guns.reserve == main.RANGE_RESERVE,
+		"cur=%s ammo=%d" % [main.guns.cur_id, main.guns.ammo])
+	# 分组：全枪册（除副武器手枪）不重不漏 + 短名去类目后缀 + 持有态标注
+	var rp_groups: Array = main._pad_gun_groups()
+	var rp_ids: Array = []
+	var rp_bad_short: Array = []
+	var rp_ent: Dictionary = {}
+	for rp_grp0 in rp_groups:
+		var rp_grp: Dictionary = rp_grp0
+		for rp_ge0 in (rp_grp["guns"] as Array):
+			var rp_ge: Dictionary = rp_ge0
+			rp_ids.append(str(rp_ge["id"]))
+			rp_ent[str(rp_ge["id"])] = rp_ge
+			var rp_s := str(rp_ge["short"])
+			if rp_s != str(rp_ge["name"]) and (rp_s.contains("步枪")
+					or rp_s.contains("冲锋枪") or rp_s.contains("机枪")):
+				rp_bad_short.append(rp_s)
+	var rp_all: Array = []
+	for rp_g0 in Guns.GUNS:
+		if str(rp_g0["id"]) != "pistol":
+			rp_all.append(str(rp_g0["id"]))
+	var rp_uniq: Dictionary = {}
+	for rp_i in rp_ids:
+		rp_uniq[rp_i] = true
+	var rp_cover: bool = rp_ids.size() == rp_all.size()
+	for rp_i2 in rp_all:
+		if not rp_uniq.has(rp_i2):
+			rp_cover = false
+	check("选枪分组覆盖全枪册（除副武器手枪）且不重不漏（五类）", rp_cover
+		and rp_uniq.size() == rp_ids.size() and rp_groups.size() == 5,
+		"分组 %d 枪 %d/%d" % [rp_groups.size(), rp_ids.size(), rp_all.size()])
+	check("枪按钮短名去掉类目后缀", rp_bad_short.is_empty(), str(rp_bad_short))
+	check("持有态标注（KC17 未拥有 / rifle 已拥有）",
+		not bool((rp_ent["kc17"] as Dictionary)["owned"])
+		and bool((rp_ent["rifle"] as Dictionary)["owned"]))
+	# 平板：开=靶标设置页 → 切选枪页 → 默认展开当前枪所在类目
+	main.paused = false
+	main._open_range_pad()
+	await frames(3)
+	check("平板打开缺省停在「靶标设置」页", main.hud.pad_open and main.paused
+		and main.hud._pad_tab == 0 and main.hud._pad_page_target.visible
+		and not main.hud._pad_page_gun.visible,
+		"tab=%d open=%s paused=%s" % [main.hud._pad_tab, str(main.hud.pad_open),
+			str(main.paused)])
+	main.hud._pad_set_tab(1)
+	await frames(3)
+	check("切到「自由选枪」页：五类页签、默认展开当前枪所在类目并点亮",
+		main.hud._pad_page_gun.visible and not main.hud._pad_page_target.visible
+		and main.hud._pad_gun_chip_btns.size() == 5 and main.hud._pad_gun_btns.has("awm")
+		and (main.hud._pad_gun_btns["awm"] as Button).button_pressed,
+		"chips=%d btns=%d" % [main.hud._pad_gun_chip_btns.size(),
+			main.hud._pad_gun_btns.size()])
+	# 布局：无头根窗口只有 64×64 会失真——按设计尺寸 1440×810 排版后再量（量完还原）
+	var rp_vp: Viewport = main.hud._pad.get_viewport()
+	var rp_sz: Vector2i = rp_vp.size
+	rp_vp.size = Vector2i(1440, 810)
+	await frames(4)
+	var rp_out := 0
+	var rp_clip := 0
+	var rp_btn_total := 0
+	var rp_pr: Rect2 = main.hud._pad_panel.get_global_rect()
+	if rp_pr.position.x < -1.0 or rp_pr.position.y < -1.0 or rp_pr.end.x > 1441.0 \
+			or rp_pr.end.y > 811.0:
+		rp_out += 1
+	for rp_gi in rp_groups.size():
+		main.hud._pad_show_group(rp_gi)
+		await frames(2)
+		rp_btn_total += main.hud._pad_gun_btns.size()
+		var rp_stack: Array = [main.hud._pad_panel]
+		while not rp_stack.is_empty():
+			var rp_n: Node = rp_stack.pop_back()
+			if rp_n is Control and (rp_n as Control).is_visible_in_tree():
+				var rp_c: Control = rp_n
+				var rp_r: Rect2 = rp_c.get_global_rect()
+				if rp_r.position.x < -1.0 or rp_r.position.y < -1.0 \
+						or rp_r.end.x > 1441.0 or rp_r.end.y > 811.0:
+					rp_out += 1
+				if rp_n is Button:
+					var rp_b: Button = rp_n
+					if rp_b.text != "":
+						var rp_tw: float = rp_b.get_theme_font("font").get_string_size(
+								rp_b.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+								rp_b.get_theme_font_size("font_size")).x
+						if rp_tw > rp_b.size.x \
+								- rp_b.get_theme_stylebox("normal").get_minimum_size().x + 0.5:
+							rp_clip += 1
+			for rp_c2 in rp_n.get_children():
+				rp_stack.push_back(rp_c2)
+	rp_vp.size = rp_sz
+	await frames(2)
+	check("五类枪按钮总数 = 全枪册（除手枪）", rp_btn_total == rp_all.size(),
+		"按钮 %d / 枪 %d" % [rp_btn_total, rp_all.size()])
+	check("选枪页不超窗（面板与全部可见控件在 1440×810 内）", rp_out == 0,
+		"面板 %s 超窗控件 %d 个" % [str(rp_pr), rp_out])
+	check("选枪页按钮文字不被裁（五类逐个展开）", rp_clip == 0, "被裁按钮 %d 个" % rp_clip)
+	# 点按钮走信号链（pad_gun → main._range_pick_gun）
+	main.hud._pad_show_group(0)
+	await frames(2)
+	(main.hud._pad_gun_btns["kc17"] as Button).pressed.emit()
+	await frames(2)
+	check("点 KC17 按钮即换枪并点亮（平板保持打开）", main.guns.cur_id == "kc17"
+		and main.hud._pad_gun_cur == "kc17"
+		and (main.hud._pad_gun_btns["kc17"] as Button).button_pressed
+		and main.hud.pad_open and main.paused,
+		"cur=%s open=%s paused=%s" % [main.guns.cur_id, str(main.hud.pad_open),
+			str(main.paused)])
+	main.hud._pad_set_tab(0)
+	main._close_range_pad()
+	await frames(2)
+	check("收起平板回对局，手里是试的那把", not main.hud.pad_open and not main.paused
+		and main.guns.cur_id == "kc17")
+	main._enter_range()
+	await frames(2)
+	check("重开靶场沿用试的那把枪", main.guns.cur_id == "kc17"
+		and main._range_gun == "kc17", "cur=%s" % main.guns.cur_id)
+	main._back_to_lobby()
+	await frames(10)
+	check("离场清试枪记忆：出发配装原样、大厅手持=主槽 rifle",
+		main._range_gun == "" and main.mode == main.Mode.LOBBY
+		and main.lobby_scene.held_gun_id == "rifle"
+		and str(main.stash.loadout.get("primary", "")) == "rifle",
+		"held=%s range_gun=%s" % [main.lobby_scene.held_gun_id, main._range_gun])
+	check("试枪全程现金/库存弹零改动", main.stash.cash == rp_cash
+		and main.stash.ammo_inv == rp_inv)
+	# 夹具还原：持有/配装回测前（10d 与 17 步断言「恰旧五枪」依赖）
+	main.stash.guns_owned.assign(rp_own)
+	main.stash.loadout = rp_lo.duplicate()
+	main.lobby._refresh_all()
+
 	# 10d. 大厅 3D 场景（2026-10 三角洲式改版回归）：own_world_3d 独立视口在位 /
 	#      干员节点在位 / 大厅可见+出发页=场景激活 / 换枪当场重建手持枪 /
 	#      节点数与面数红线（数值断言防布景膨胀，性能红线 ≥55 帧的形状面预算）

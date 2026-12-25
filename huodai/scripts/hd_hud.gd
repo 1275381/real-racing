@@ -21,6 +21,7 @@ signal pad_mover(v: float)       # 靶场平板：移动靶滑条/三档快捷
 signal pad_mode(i: int)          # 靶场平板：移动速度四档按钮
 signal pad_armor(lv: int)        # 靶场平板：假人护甲 1~6 按钮
 signal pad_hp(v: float)          # 靶场平板：假人血量 100~800 滑条
+signal pad_gun(gid: String)      # 靶场平板：「自由选枪」页点了某把枪（免费试打，不需要拥有）
 signal pad_closed
 
 const COL_TEXT := Color(0.85, 0.87, 0.82)
@@ -76,6 +77,20 @@ var _pad_hp_lab: Label
 var _ttk_label: Label              # 左上角 TTK（靶场专属）
 var _pad_mode_btns: Array = []     # 慢/中/快/随机 toggle 按钮
 var pad_open: bool = false
+var _pad_panel: PanelContainer       # 平板外框（两页尺寸不同，切页改偏移）
+var _pad_page_target: VBoxContainer  # 「靶标设置」页（原控制项）
+var _pad_page_gun: VBoxContainer     # 「自由选枪」页（2026-12-25）
+var _pad_tab: int = 0                # 当前页：0 靶标设置 / 1 自由选枪（跨开关记忆）
+var _pad_tab_btns: Array = []
+var _pad_gun_chips: HBoxContainer    # 类目页签（步枪/冲锋枪/机枪/霰弹枪/狙击步枪）
+var _pad_gun_chip_btns: Array = []   # 类目页签按钮（与 _pad_gun_chip_map 同下标）
+var _pad_gun_chip_map: Array = []    # 类目页签按钮 → groups 下标（空类目不出页签）
+var _pad_gun_grid: GridContainer     # 当前类目的枪按钮
+var _pad_gun_btns: Dictionary = {}   # 枪 id → 按钮（仅当前类目）
+var _pad_gun_brief: Label            # 速览：所指/当前枪的名称、持有与价格、简介
+var _pad_gun_groups: Array = []      # main 喂入：[{name, guns:[{id,name,short,price,owned,desc}]}]
+var _pad_gun_grp: int = 0            # 当前类目的 groups 下标
+var _pad_gun_cur: String = ""        # 当前上手的枪 id
 var _score_seen := false
 var _extract_panel: Control
 var _extract_label: Label
@@ -856,14 +871,37 @@ func _build_range_pad() -> void:
 	panel.offset_right = 230
 	panel.offset_bottom = 265
 	_pad.add_child(panel)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 8)
-	panel.add_child(box)
+	_pad_panel = panel
+	var outer := VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 8)
+	panel.add_child(outer)
 	var title := Label.new()
 	title.text = "靶场控制平板"
 	title.add_theme_font_size_override("font_size", 26)
 	title.add_theme_color_override("font_color", Color(0.3, 0.9, 0.8))
-	box.add_child(title)
+	outer.add_child(title)
+	# 页签（2026-12-25 用户「在靶场能自由选枪，不用买了之后再装备才能在靶场试枪」）：
+	# 「靶标设置」= 原控制项；「自由选枪」= 全枪册点选即换（main._range_pick_gun）
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 8)
+	outer.add_child(tabs)
+	for tname in ["靶标设置", "自由选枪"]:
+		var tb := Button.new()
+		tb.text = tname
+		tb.toggle_mode = true
+		tb.custom_minimum_size = Vector2(0, 34)
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var ti := _pad_tab_btns.size()
+		tb.pressed.connect(func(): _pad_set_tab(ti))
+		tabs.add_child(tb)
+		_pad_tab_btns.append(tb)
+	_pad_page_target = VBoxContainer.new()
+	_pad_page_target.add_theme_constant_override("separation", 8)
+	outer.add_child(_pad_page_target)
+	_pad_page_gun = _build_pad_gun_page()
+	outer.add_child(_pad_page_gun)
+	# 以下靶标控制项全部挂「靶标设置」页
+	var box: VBoxContainer = _pad_page_target
 	var lab1 := Label.new()
 	lab1.text = "固定靶距 · 拖动滑条 1~200m"
 	lab1.add_theme_font_size_override("font_size", 18)
@@ -990,7 +1028,8 @@ func _build_range_pad() -> void:
 	close_btn.text = "收起平板（F）"
 	close_btn.custom_minimum_size = Vector2(0, 38)
 	close_btn.pressed.connect(func(): pad_closed.emit())
-	box.add_child(close_btn)
+	outer.add_child(close_btn)
+	_pad_set_tab(_pad_tab)
 
 
 func _refresh_pad_mover(v: float) -> void:
@@ -1008,6 +1047,166 @@ func _refresh_pad_mode(i: int) -> void:
 func _refresh_pad_armor(lv: int) -> void:
 	for k in _pad_armor_btns.size():
 		(_pad_armor_btns[k] as Button).button_pressed = k + 1 == lv
+
+
+## ===== 平板「自由选枪」页（2026-12-25 用户「在靶场能自由选枪，不用买了之后再装备才能在靶场试枪」）=====
+
+## 切页：0 靶标设置（原控制项，460×530）/ 1 自由选枪（780×470，跨开关记忆当前页）
+func _pad_set_tab(i: int) -> void:
+	_pad_tab = i
+	for k in _pad_tab_btns.size():
+		(_pad_tab_btns[k] as Button).set_pressed_no_signal(k == i)
+	if _pad_page_target == null or _pad_page_gun == null:
+		return
+	_pad_page_target.visible = i == 0
+	_pad_page_gun.visible = i == 1
+	if _pad_panel == null:
+		return
+	if i == 0:
+		_pad_panel.offset_left = -230
+		_pad_panel.offset_top = -265
+		_pad_panel.offset_right = 230
+		_pad_panel.offset_bottom = 265
+	else:
+		_pad_panel.offset_left = -390
+		_pad_panel.offset_top = -235
+		_pad_panel.offset_right = 390
+		_pad_panel.offset_bottom = 235
+
+
+## 选枪页骨架：说明行 + 类目页签 + 枪按钮格 + 速览；类目与按钮由
+## set_pad_gun_groups 喂入（main 每次开平板按当前持有态重建）
+func _build_pad_gun_page() -> VBoxContainer:
+	var page := VBoxContainer.new()
+	page.add_theme_constant_override("separation", 8)
+	var hint := Label.new()
+	hint.text = ("点任意枪即换到手上试打——不用先购买、装备。橙色 = 你还没买的枪"
+			+ "（商店价见下方速览）；配件沿用你给这把枪装过的（没装过 = 原厂机瞄）。"
+			+ "不改出发配装和库存。")
+	hint.add_theme_font_size_override("font_size", 15)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.custom_minimum_size = Vector2(0, 44)
+	page.add_child(hint)
+	_pad_gun_chips = HBoxContainer.new()
+	_pad_gun_chips.add_theme_constant_override("separation", 8)
+	page.add_child(_pad_gun_chips)
+	_pad_gun_grid = GridContainer.new()
+	_pad_gun_grid.columns = 6
+	_pad_gun_grid.add_theme_constant_override("h_separation", 8)
+	_pad_gun_grid.add_theme_constant_override("v_separation", 8)
+	page.add_child(_pad_gun_grid)
+	_pad_gun_brief = Label.new()
+	_pad_gun_brief.add_theme_font_size_override("font_size", 15)
+	_pad_gun_brief.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_pad_gun_brief.custom_minimum_size = Vector2(0, 66)
+	page.add_child(_pad_gun_brief)
+	return page
+
+
+## main 开平板时喂入：分组枪册（含持有态/价格/短名）+ 当前上手的枪
+func set_pad_gun_groups(groups: Array, cur_gid: String) -> void:
+	if _pad == null:
+		if _base == null:
+			return
+		_build_range_pad()
+	_pad_gun_groups = groups
+	_pad_gun_cur = cur_gid
+	for c in _pad_gun_chips.get_children():
+		_pad_gun_chips.remove_child(c)
+		c.free()
+	_pad_gun_chip_btns.clear()
+	_pad_gun_chip_map.clear()
+	for gi in groups.size():
+		var gl: Array = (groups[gi] as Dictionary).get("guns", [])
+		if gl.is_empty():
+			continue
+		var cb := Button.new()
+		cb.text = "%s %d" % [str((groups[gi] as Dictionary).get("name", "")), gl.size()]
+		cb.toggle_mode = true
+		cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cb.custom_minimum_size = Vector2(0, 34)
+		var g_cap: int = gi
+		cb.pressed.connect(func(): _pad_show_group(g_cap))
+		_pad_gun_chips.add_child(cb)
+		_pad_gun_chip_btns.append(cb)
+		_pad_gun_chip_map.append(gi)
+	# 默认展开当前枪所在类目；找不到（空册）回第一类
+	var cur_grp := 0
+	for gidx in _pad_gun_chip_map:
+		for ge0 in ((groups[gidx] as Dictionary)["guns"] as Array):
+			if str((ge0 as Dictionary)["id"]) == cur_gid:
+				cur_grp = gidx
+	_pad_show_group(cur_grp)
+
+
+## 展开某个类目：页签点亮 + 重建枪按钮格（橙字 = 未拥有；青色压下态 = 当前上手）
+func _pad_show_group(gi: int) -> void:
+	if _pad_gun_grid == null or gi >= _pad_gun_groups.size():
+		return
+	_pad_gun_grp = gi
+	for ci in _pad_gun_chip_map.size():
+		(_pad_gun_chip_btns[ci] as Button).set_pressed_no_signal(_pad_gun_chip_map[ci] == gi)
+	for c in _pad_gun_grid.get_children():
+		_pad_gun_grid.remove_child(c)
+		c.free()
+	_pad_gun_btns.clear()
+	var gl: Array = (_pad_gun_groups[gi] as Dictionary)["guns"]
+	for ge0 in gl:
+		var ge: Dictionary = ge0
+		var gid := str(ge["id"])
+		var owned := bool(ge.get("owned", true))
+		var price := int(ge.get("price", 0))
+		var b := Button.new()
+		b.text = str(ge.get("short", gid))
+		b.toggle_mode = true
+		b.clip_text = true
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 36)
+		b.add_theme_font_size_override("font_size", 15)
+		b.add_theme_color_override("font_pressed_color", Color(0.3, 0.9, 0.8))
+		if not owned:
+			b.add_theme_color_override("font_color", COL_ACCENT)
+		b.tooltip_text = "%s · %s\n%s" % [str(ge.get("name", gid)),
+				"已拥有" if owned else "未拥有 · 商店价 ₵%d" % price,
+				str(ge.get("desc", ""))]
+		var g_cap := gid
+		b.pressed.connect(func(): pad_gun.emit(g_cap))
+		b.mouse_entered.connect(func(): _pad_show_brief(g_cap, false))
+		_pad_gun_grid.add_child(b)
+		_pad_gun_btns[gid] = b
+	_refresh_pad_gun()
+
+
+## 换枪后由 main 回调：点亮新枪、速览切到新枪
+func set_pad_gun(gid: String) -> void:
+	_pad_gun_cur = gid
+	_refresh_pad_gun()
+
+
+func _refresh_pad_gun() -> void:
+	for gid0 in _pad_gun_btns:
+		var b: Button = _pad_gun_btns[gid0]
+		b.set_pressed_no_signal(str(gid0) == _pad_gun_cur)
+	_pad_show_brief(_pad_gun_cur, true)
+
+
+## 速览：所指（鼠标悬停）或当前上手的枪——全名、持有与商店价、简介
+func _pad_show_brief(gid: String, is_cur: bool) -> void:
+	if _pad_gun_brief == null:
+		return
+	for grp0 in _pad_gun_groups:
+		var grp: Dictionary = grp0
+		for ge1 in (grp.get("guns", []) as Array):
+			var ge: Dictionary = ge1
+			if str(ge["id"]) != gid:
+				continue
+			var own_txt := "已拥有"
+			if not bool(ge.get("owned", true)):
+				own_txt = "未拥有 · 商店价 ₵%d（试打免费）" % int(ge.get("price", 0))
+			_pad_gun_brief.text = "%s%s · %s\n%s" % ["当前上手：" if is_cur else "",
+					str(ge.get("name", gid)), own_txt, str(ge.get("desc", ""))]
+			return
+	_pad_gun_brief.text = ""
 
 
 ## 左上角 TTK（靶场专属，2026-11-01 用户需求）：空串隐藏；懒建标签

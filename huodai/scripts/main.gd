@@ -53,6 +53,7 @@ var _airdrop_fired := false          # 本局空投已投放
 var _raid_wear := {}                 # 本局各枪磨损（开火发数 × DUR_PER_SHOT，局终写回 stash）
 var _raid_insured := false           # 本局出发时投了保
 var _last_deploy := {}               # 上次出发参数（重开沿用地图/天气/保险，不退回默认晴天裸局）
+var _range_gun := ""                 # 靶场试枪的主武器（空 = 出发配装；免费试打不需要拥有，离场清）
 var _tut := -1                       # 首局引导步骤：-1 关 / 0 搜箱 / 1 看指南针 / 2 撤离
 var _tut_face_t := 0.0               # 第 2 步：对准撤离点的持续秒数
 const TUT_TEXT := [
@@ -160,6 +161,7 @@ func _ready() -> void:
 	hud.pad_mode.connect(func(i: int): targets.swing_mode = i)
 	hud.pad_armor.connect(func(lv: int): targets.set_armor_lv(lv))
 	hud.pad_hp.connect(func(v: float): targets.set_dummy_hp(v))
+	hud.pad_gun.connect(_range_pick_gun)
 	hud.pad_closed.connect(_close_range_pad)
 	# 弹种信息（靶场假人甲结算与士兵同源：dmg_mul/pen）
 	guns.ammo_provider = func(gid: String) -> Dictionary:
@@ -306,6 +308,7 @@ func _reclaim_ammo() -> void:
 ## ---- 模式流转 ----
 func _start_mission(loadout: Dictionary) -> void:
 	mode = Mode.MISSION
+	_range_gun = ""   # 靶场试枪记忆不跨模式
 	hud.set_ttk("")   # TTK 只属于靶场（左上角标签离场清空）
 	# 天气变体（阶段 C）：先设全局（AI 视距/枪声半径/战利品运气都读它）再重置世界
 	HDData.variant = str(loadout.get("variant", "clear"))
@@ -492,10 +495,12 @@ func _enter_range() -> void:
 	player.yaw = PI          # 面朝 -Z 靶道
 	player.pitch = 0.0
 	_sync_m14_mods_env()   # 靶场枪模重建前同步（见 _start_mission 同注）
-	guns.enter(stash.loadout)
+	guns.enter(_range_loadout())   # 试枪中重开靶场沿用试的那把（见 _range_pick_gun）
 	lobby.hide_lobby()
 	hud.hide_result()
 	hud.set_menu_mode("range")    # 暂停菜单/弹药 HUD 按模式分化：靶场=靶场暂停+备弹 ∞
+	if hud.pad_open:
+		hud.set_pad_gun(guns.cur_id)   # 平板开着重进靶场（探针/异常路径）：选枪页亮点跟上
 	hud.set_raid_visible(true)
 	hud.set_score_visible(true)
 	hud.set_score(targets.score, targets.best)
@@ -524,6 +529,7 @@ func _back_to_lobby() -> void:
 	hud.hide_menu()
 	hud.set_danger(false)
 	hud.set_extract(0.0, 1.0)
+	_range_gun = ""   # 试枪记忆不带出靶场：大厅仍持出发配装
 	lobby.show_lobby()
 	_apply_mode_visuals()
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
@@ -710,6 +716,7 @@ func _open_range_pad() -> void:
 	hud.set_prompt("", 0.0)
 	hud.open_range_pad(targets.range_dist, targets.mover_dist, targets.swing_mode,
 			targets.armor_lv, targets.dummy_hp_max)
+	hud.set_pad_gun_groups(_pad_gun_groups(), guns.cur_id)   # 「自由选枪」页按当前持有态刷新
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 
 
@@ -718,6 +725,68 @@ func _close_range_pad() -> void:
 		paused = false
 	hud.close_range_pad()
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+
+
+## ---- 靶场自由选枪（2026-12-25 用户「在靶场能自由选枪，不用买了之后再装备才能在靶场
+## 试枪」）：全枪册任意点选即换到手上，不需要先购买、装备；只改靶场里的枪——
+## 出发配装、持有、库存一概不动，备弹走 RANGE_RESERVE 练习弹，离场即忘 ----
+
+## 靶场建枪用的配装：试枪中主武器换成试的那把，副武器照出发配装
+func _range_loadout() -> Dictionary:
+	var lo: Dictionary = stash.loadout.duplicate()
+	if _range_gun != "":
+		lo["primary"] = _range_gun
+	return lo
+
+
+## 平板「自由选枪」页点枪：重建枪模并上手（平板保持打开，可连着试）
+func _range_pick_gun(gid: String) -> void:
+	if mode != Mode.RANGE or gid == "":
+		return
+	if gid != guns.cur_id:
+		_range_gun = gid
+		guns.enter(_range_loadout())
+	hud.set_pad_gun(gid)
+	if not stash.guns_owned.has(gid):
+		hud.toast("靶场试枪：%s（未拥有 · 免费试打，不改配装）"
+				% String(Guns.gun_by_id(gid).get("name", gid)), Color(0.49, 0.89, 0.66))
+
+
+## 选枪分组（新枪并册自动出现）：冲锋枪/机枪按 hd_guns 册表或名称（老五枪「汤姆逊
+## 冲锋枪」不在 SMG_IDS 里），霰弹/狙击按名称，其余归「步枪」；副武器手枪不进列表。
+## short 去掉类目后缀给按钮用（类目页签已说明）
+func _pad_gun_groups() -> Array:
+	var buckets: Dictionary = {"步枪": [], "冲锋枪": [], "机枪": [], "霰弹枪": [], "狙击步枪": []}
+	for g in Guns.GUNS:
+		var gid := str(g["id"])
+		if gid == "pistol":
+			continue
+		var full := String(g.get("name", gid))
+		var cat := "步枪"
+		if HDGuns.SMG_IDS.has(gid) or full.contains("冲锋枪"):
+			cat = "冲锋枪"
+		elif HDGuns.LMG_IDS.has(gid) or full.contains("机枪"):
+			cat = "机枪"
+		elif full.contains("霰弹"):
+			cat = "霰弹枪"
+		elif full.contains("狙击"):
+			cat = "狙击步枪"
+		var short := full
+		for suf in ["特种突击步枪", "突击步枪", "战斗步枪", "射手步枪", "冲锋枪",
+				"通用机枪", "机枪", "霰弹枪", "狙击步枪"]:
+			if short.ends_with(suf):
+				short = short.substr(0, short.length() - suf.length()).rstrip(" ")
+				break
+		if short == "":
+			short = full
+		(buckets[cat] as Array).append({"id": gid, "name": full, "short": short,
+				"price": int(g.get("price", 0)), "owned": stash.guns_owned.has(gid),
+				"desc": str(g.get("desc", ""))})
+	var out: Array = []
+	for k in ["步枪", "冲锋枪", "机枪", "霰弹枪", "狙击步枪"]:
+		if not (buckets[k] as Array).is_empty():
+			out.append({"name": k, "guns": buckets[k]})
+	return out
 
 
 func _on_dummy_hit(_hp_left: float, killed: bool) -> void:
@@ -1033,7 +1102,7 @@ func _step_range(dt: float) -> void:
 				HDTargets.SWING_MODE_NAMES[targets.swing_mode]])
 	# 平板近距提示（靶场内唯一提示写者——闲置时清屏，信道纪律）
 	if targets.pad_near(player.pos):
-		hud.set_prompt("按 F 打开靶场控制平板", -1.0)
+		hud.set_prompt("按 F 打开靶场平板（自由选枪 · 调靶）", -1.0)
 	else:
 		hud.set_prompt("", 0.0)
 	# 左上角 TTK（2026-11-01 用户需求）：当前枪+弹种+假人甲/血实时推演
