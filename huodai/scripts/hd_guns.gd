@@ -639,7 +639,8 @@ func enter(loadout: Dictionary) -> void:
 				or _guns[slot].has("diamond") != _diamond_on(gid) \
 				or _guns[slot].has("stock_skin") != _stock_skin_on(gid) \
 				or str(_guns[slot].get("skin_key", "")) != _skin_key(gid) \
-				or str(_guns[slot].get("mods_key", "")) != _mods_key(gid)):
+				or str(_guns[slot].get("mods_key", "")) != _mods_key(gid) \
+				or str(_guns[slot].get("fit_key", "")) != _fit_key(gid)):
 			# 引擎态并入重建条件（2026-11-20）：大厅装配/卸下极光魅影后再
 			# 进场，同枪 id 也必须重挂枪模——皮肤引擎组是装配时刻的快照。
 			# 钻石态并入（2026-11-20）：流光↔钻石变体互切同枪 id 也重挂
@@ -654,6 +655,8 @@ func enter(loadout: Dictionary) -> void:
 			# 时刻的快照（枪匠读环境变量）——同枪 id 买了/退了配件再进场也重挂。
 			# 此前不在条件里：M14 护木扩容匣/MK4 全自动枪管/骨架托都要重启进程
 			# 才在局内见件（先例缺陷，本次一并修正）
+			# 通用配件键并入（2026-12-25）：瞄具/前握把/后握把/增高架也是建枪时刻的
+			# 快照——大厅换镜再出击必须重挂（旧版同枪复用旧镜体），靶场临时装配件同链
 			var old: Dictionary = _guns[slot]
 			var old_holder: Node3D = old["holder"]
 			old_holder.visible = false
@@ -3376,6 +3379,13 @@ var grip_muls_provider: Callable = Callable()
 var riser_provider: Callable = Callable()   # 镜体增高架查询（2026-10-28：per-gun bool）
 var grip_vy_provider: Callable = Callable()   # 垂直后坐乘数（共振前握把 vy_mul）
 var rear_grip_provider: Callable = Callable()   # 后握把装配查询（2026-10-29 幻影后握把：per-gun id/"none"）
+## 通用配件装配键（func(gun_id)->String，main 注入；未注入 = 空串零影响）：瞄具镜体/
+## 前握把/后握把/增高架都是建枪时刻的快照（_finish_gun / _mount_slot 只在建枪时读
+## provider），enter 的同枪复用条件此前只比枪 id/消音/皮肤/专属件——大厅换瞄具再
+## 出击，枪上还是旧镜体而开镜 HUD 已按新镜算（2026-12-25 探针实锤：机瞄 38 面
+## 23860 顶点，换红点重进仍是 38/23860，强制重建才 41/26946）。键入重建条件后
+## 这些配件一变即重挂；靶场临时装配件（main._range_fit）走同一条链
+var fit_key_provider: Callable = Callable()
 ## 第四阶段：耐久（func(gun_id)->0..100，含本局磨损）/ 消音器（func(gun_id)->bool）；
 ## 未注入 = 全新无消音（探针/测试裸调行为不变）
 var dur_provider: Callable = Callable()
@@ -3424,6 +3434,13 @@ func _dur_mul() -> float:
 
 func _sup_on(gid: String) -> bool:
 	return sup_provider.is_valid() and bool(sup_provider.call(gid))
+
+
+## 通用配件装配键：未注入（探针/测试裸调）= 空串——空==空零重建，裸调行为不变
+func _fit_key(gid: String) -> String:
+	if fit_key_provider.is_valid():
+		return str(fit_key_provider.call(gid))
+	return ""
 
 
 ## 引擎组装配判定（ENGINE_PARTS 有表且 provider 判 true 才挂——皮肤专属
@@ -4068,6 +4085,9 @@ func _mount_slot(slot: String) -> void:
 	# 专属配件装配键（2026-12-21）：装配时刻快照入库，enter 重建条件按
 	# _mods_key 比对（专属配件视觉件是建枪时刻的快照）
 	g_pack["mods_key"] = _mods_key(gid)
+	# 通用配件装配键（2026-12-25）：瞄具/前握把/后握把/增高架的装配时刻快照入库，
+	# enter 重建条件按 _fit_key 比对（见 fit_key_provider 注）
+	g_pack["fit_key"] = _fit_key(gid)
 	# 腰射位偏移（2026-12-21 ASH-12 60 发弹鼓，见 KIT_HIP_OFF）：与枪模同一时刻
 	# 按同一环境变量取，表外的枪恒零向量
 	g_pack["hip_off"] = _hip_off(gid)

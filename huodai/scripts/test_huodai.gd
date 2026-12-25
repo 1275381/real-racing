@@ -1932,6 +1932,307 @@ func _run() -> void:
 	main.stash.loadout = rp_lo.duplicate()
 	main.lobby._refresh_all()
 
+	# 10c3. 靶场临时配件（2026-12-25 用户「可以临时装瞄具、握把这类配件」）：试枪时
+	#       瞄具/前握把/后握把/消音器/增高架/专属件/弹种免买试装、即点即生效（枪模
+	#       重挂/乘数/弹容/环境变量）；真实装配/持有/现金零改动；恢复按钮、换枪清空、
+	#       离场清空并还原环境变量；旧 bug 回归锁（大厅换镜再出击枪模不换镜体）
+	var fx_st = main.stash
+	var fx_snap: Dictionary = {"scopes": fx_st.scopes_owned.duplicate(),
+		"grips": fx_st.grips_owned.duplicate(), "rear": fx_st.rear_grips_owned.duplicate(),
+		"risers": fx_st.risers_owned, "sup_owned": fx_st.sup_owned.duplicate(),
+		"sup_off": fx_st.sup_off.duplicate(), "mods": fx_st.m14_mods.duplicate(),
+		"ammo_kind": fx_st.ammo_kind.duplicate(true),
+		"ammo_owned": fx_st.ammo_kinds_owned.duplicate(true),
+		"scope_fit": fx_st.scope_fit.duplicate(true), "grip_fit": fx_st.grip_fit.duplicate(true),
+		"rear_fit": fx_st.rear_grip_fit.duplicate(true),
+		"riser_fit": fx_st.riser_fit.duplicate(true), "guns": fx_st.guns_owned.duplicate(),
+		"loadout": fx_st.loadout.duplicate(true), "cash": int(fx_st.cash)}
+	# 夹具：瞄具/握把/后握把/增高架/消音器/弹种/旋风导气全不持有（只在内存里清，不存档）
+	fx_st.scopes_owned.clear()
+	fx_st.grips_owned.clear()
+	fx_st.rear_grips_owned.clear()
+	fx_st.risers_owned = false
+	fx_st.sup_owned.clear()
+	fx_st.sup_off.clear()
+	fx_st.scope_fit.clear()
+	fx_st.grip_fit.clear()
+	fx_st.rear_grip_fit.clear()
+	fx_st.riser_fit.clear()
+	fx_st.ammo_kind.clear()
+	fx_st.ammo_kinds_owned.clear()
+	fx_st.m14_mods.erase("cyclone")
+	if not fx_st.guns_owned.has("rifle"):
+		fx_st.guns_owned.append("rifle")
+	fx_st.loadout = {"primary": "rifle", "secondary": "pistol"}
+	main._range_gun = ""
+	main._range_fit = {}
+	main._range_fit_gun = ""
+	var fx_uni := func(holder: Node) -> int:   # 合体网格顶点数（镜体合进 unibody，数顶点辨镜体）
+		var mi: MeshInstance3D = holder.find_child("unibody", true, false) as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			return -1
+		var v := 0
+		for s in mi.mesh.get_surface_count():
+			v += int(mi.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX].size())
+		return v
+	var fx_lit := func() -> Array:
+		var out: Array = []
+		for k in main.hud._pad_fit_btns:
+			if (main.hud._pad_fit_btns[k] as Button).button_pressed:
+				out.append(str(k))
+		return out
+	var fx_keys := func() -> String:
+		return str(main.hud._pad_fit_rows.map(func(r): return str(r["key"])))
+	var fx_untouched := func() -> bool:
+		return fx_st.scopes_owned.is_empty() and fx_st.grips_owned.is_empty() \
+			and fx_st.rear_grips_owned.is_empty() and not fx_st.risers_owned \
+			and fx_st.sup_owned.is_empty() and fx_st.scope_fit.is_empty() \
+			and fx_st.grip_fit.is_empty() and fx_st.rear_grip_fit.is_empty() \
+			and fx_st.riser_fit.is_empty() and fx_st.ammo_kind.is_empty() \
+			and fx_st.ammo_kinds_owned.is_empty() and not fx_st.m14_mods.has("cyclone") \
+			and int(fx_st.cash) == int(fx_snap["cash"])
+	main._enter_range()
+	await frames(3)
+	check("临时配件·夹具：真实装配 = 机瞄/无握把/裸枪口/一级弹",
+		main.guns.cur_id == "rifle"
+		and str((main._scope_for("rifle") as Dictionary)["kind"]) == "iron"
+		and main._eff_grip("rifle") == "none" and not main._eff_sup("rifle")
+		and main._eff_ammo("rifle") == "lv1" and main._range_fit.is_empty(),
+		"cur=%s scope=%s" % [main.guns.cur_id,
+		str((main._scope_for("rifle") as Dictionary)["kind"])])
+	main._open_range_pad()
+	main.hud._pad_set_tab(1)
+	await frames(3)
+	check("临时配件页：步枪出六行（瞄具/前握把/后握把/枪口/镜架/弹种）",
+		fx_keys.call() == str(["scope", "grip", "rear_grip", "sup", "riser", "ammo"]),
+		"rows=%s" % fx_keys.call())
+	var fx_unowned := 0
+	for fx_it0 in ((main.hud._pad_fit_rows[0]["items"]) as Array):
+		var fx_it: Dictionary = fx_it0
+		if str(fx_it["id"]) != "iron" and not bool(fx_it["owned"]):
+			fx_unowned += 1
+	check("未持有的瞄具标「未拥有」（橙字 = 免费试件）", fx_unowned == 5, "未拥有 %d/5" % fx_unowned)
+	check("初始点亮 = 真实装配；标题标「= 我的真实装配」",
+		str(fx_lit.call()) == str(["scope|iron", "grip|none", "rear_grip|none", "sup|0",
+			"riser|0", "ammo|lv1"]) and main.hud._pad_fit_title.text.contains("= 我的真实装配"),
+		"亮=%s 题=%s" % [str(fx_lit.call()), main.hud._pad_fit_title.text])
+	var fx_h0: Node = main.guns._guns["primary"]["holder"]
+	var fx_v0: int = fx_uni.call(fx_h0)
+	(main.hud._pad_fit_btns["scope|reddot"] as Button).pressed.emit()
+	await frames(3)
+	check("临时红点（未拥有）：瞄具查询=红点 + 枪模重挂（镜体换掉）",
+		str((main._scope_for("rifle") as Dictionary)["kind"]) == "reddot"
+		and main.guns._guns["primary"]["holder"] != fx_h0
+		and fx_uni.call(main.guns._guns["primary"]["holder"]) != fx_v0,
+		"顶点 %d → %d" % [fx_v0, fx_uni.call(main.guns._guns["primary"]["holder"])])
+	check("临时红点：按钮压下、标题标「临时装配中」",
+		(main.hud._pad_fit_btns["scope|reddot"] as Button).button_pressed
+		and main.hud._pad_fit_title.text.contains("临时装配中"))
+	(main.hud._pad_fit_btns["grip|vertical"] as Button).pressed.emit()
+	await frames(2)
+	check("临时垂直前握把：后坐 ×0.55 / 开镜 ×1.25", main._eff_grip("rifle") == "vertical"
+		and absf(main.guns._mod_muls().x - 0.55) < 0.001
+		and absf(main.guns._mod_muls().y - 1.25) < 0.001, str(main.guns._mod_muls()))
+	(main.hud._pad_fit_btns["rear_grip|phantom"] as Button).pressed.emit()
+	await frames(3)
+	check("临时幻影后握把：挂枪 + 开镜乘数再 ×1.15", main._eff_rear_grip("rifle") == "phantom"
+		and main.guns._guns["primary"]["holder"].find_child("*phantom*", true, false) != null
+		and absf(main.guns._mod_muls().y - 1.4375) < 0.001, str(main.guns._mod_muls()))
+	var fx_h1: Node = main.guns._guns["primary"]["holder"]
+	(main.hud._pad_fit_btns["sup|1"] as Button).pressed.emit()
+	await frames(3)
+	check("临时消音器（未买）：生效 + 枪模重挂", main._eff_sup("rifle")
+		and main.guns._sup_on("rifle")
+		and main.guns._guns["primary"]["holder"] != fx_h1)
+	(main.hud._pad_fit_btns["riser|1"] as Button).pressed.emit()
+	await frames(2)
+	check("临时增高架（未买）：生效", main._eff_riser("rifle"))
+	var fx_ttk0: String = main._range_ttk_text()
+	(main.hud._pad_fit_btns["ammo|lv5"] as Button).pressed.emit()
+	await frames(2)
+	check("临时五级弹（未买）：弹种生效 + TTK 推演跟着变", main._eff_ammo("rifle") == "lv5"
+		and main._range_ttk_text() != fx_ttk0, "ttk「%s」→「%s」" % [fx_ttk0, main._range_ttk_text()])
+	(main.hud._pad_fit_btns["sup|0"] as Button).pressed.emit()
+	await frames(2)
+	check("消音器点回「裸枪口」= 卸下", not main._eff_sup("rifle"))
+	check("临时配件全程真实存档零改动（装配/持有/弹种/现金）", fx_untouched.call())
+	main._close_range_pad()
+	await frames(2)
+	check("收起平板：临时件留在枪上", str((main._scope_for("rifle") as Dictionary)["kind"]) == "reddot"
+		and main._eff_ammo("rifle") == "lv5")
+	main._open_range_pad()
+	await frames(3)
+	check("重开平板：临时件压下态保持", (main.hud._pad_fit_btns["scope|reddot"] as Button).button_pressed
+		and (main.hud._pad_fit_btns["ammo|lv5"] as Button).button_pressed
+		and not (main.hud._pad_fit_btns["sup|1"] as Button).button_pressed)
+	# 布局：按 1440×810 排版再量（无头根窗口 64×64 会失真；量完还原）
+	var fx_vp: Viewport = main.hud._pad.get_viewport()
+	var fx_sz: Vector2i = fx_vp.size
+	fx_vp.size = Vector2i(1440, 810)
+	await frames(4)
+	var fx_clip := 0
+	var fx_out := 0
+	var fx_pr: Rect2 = main.hud._pad_panel.get_global_rect()
+	var fx_bad_rows: Array = []
+	for fx_k in main.hud._pad_fit_btns:
+		var fx_b: Button = main.hud._pad_fit_btns[fx_k]
+		var fx_tw: float = fx_b.get_theme_font("font").get_string_size(fx_b.text,
+				HORIZONTAL_ALIGNMENT_LEFT, -1, fx_b.get_theme_font_size("font_size")).x
+		if fx_tw > fx_b.size.x - fx_b.get_theme_stylebox("normal").get_minimum_size().x + 0.5:
+			fx_clip += 1
+			fx_bad_rows.append("%s「%s」" % [fx_k, fx_b.text])
+		var fx_br: Rect2 = fx_b.get_global_rect()
+		if fx_br.position.x < fx_pr.position.x or fx_br.end.x > fx_pr.end.x \
+				or fx_br.end.y > fx_pr.end.y:
+			fx_out += 1
+	# 枪册五类逐个展开：左栏选枪格不得压到右栏临时配件，面板不得超窗
+	var fx_overlap := 0
+	for fx_gi in main._pad_gun_groups().size():
+		main.hud._pad_show_group(fx_gi)
+		await frames(2)
+		var fx_gr: Rect2 = main.hud._pad_gun_grid.get_global_rect()
+		var fx_fr: Rect2 = main.hud._pad_fit_box.get_global_rect()
+		if fx_gr.end.x > fx_fr.position.x + 0.5 or fx_gr.end.y > fx_pr.end.y \
+				or fx_fr.end.y > fx_pr.end.y:
+			fx_overlap += 1
+		for fx_gk in main.hud._pad_gun_btns:
+			var fx_gb: Button = main.hud._pad_gun_btns[fx_gk]
+			var fx_gw: float = fx_gb.get_theme_font("font").get_string_size(fx_gb.text,
+					HORIZONTAL_ALIGNMENT_LEFT, -1, fx_gb.get_theme_font_size("font_size")).x
+			if fx_gw > fx_gb.size.x - fx_gb.get_theme_stylebox("normal").get_minimum_size().x + 0.5:
+				fx_clip += 1
+	fx_vp.size = fx_sz
+	await frames(2)
+	check("两栏选枪页不超窗、左右栏不重叠（五类逐个展开）", fx_out == 0 and fx_overlap == 0
+		and fx_pr.position.x >= -1.0 and fx_pr.end.x <= 1441.0 and fx_pr.end.y <= 811.0,
+		"面板 %s 超窗 %d 重叠 %d" % [str(fx_pr), fx_out, fx_overlap])
+	check("临时配件按钮与枪按钮文字不被裁", fx_clip == 0, "被裁 %d：%s" % [fx_clip,
+		str(fx_bad_rows).substr(0, 200)])
+	# 恢复按钮：临时层整层撤掉
+	main.hud.pad_fit_reset.emit()
+	await frames(3)
+	check("「恢复我的真实装配」：回真实装配、临时层空、标题回真实态",
+		main._range_fit.is_empty() and main._range_fit_gun == ""
+		and str((main._scope_for("rifle") as Dictionary)["kind"]) == "iron"
+		and main._eff_grip("rifle") == "none" and main._eff_ammo("rifle") == "lv1"
+		and main.hud._pad_fit_title.text.contains("= 我的真实装配")
+		and str(fx_lit.call()) == str(["scope|iron", "grip|none", "rear_grip|none", "sup|0",
+			"riser|0", "ammo|lv1"]), "亮=%s" % str(fx_lit.call()))
+	# 临时一件再换枪 → 清空；各枪行按可改装范围出
+	(main.hud._pad_fit_btns["scope|holo"] as Button).pressed.emit()
+	await frames(2)
+	main._range_pick_gun("sniper")
+	await frames(3)
+	check("换枪：临时件清空（原枪查询回机瞄）", main._range_fit.is_empty()
+		and main._range_fit_gun == "" and main.guns.cur_id == "sniper"
+		and str((main._scope_for("rifle") as Dictionary)["kind"]) == "iron"
+		and str((main._scope_for("sniper") as Dictionary)["kind"]) == "sniper")
+	check("狙击枪：原厂镜不可换（无瞄具/镜架/后握把行）+ 出专属件行",
+		fx_keys.call() == str(["grip", "mods", "sup", "ammo"]), fx_keys.call())
+	main._range_pick_gun("shotgun")
+	await frames(3)
+	check("霰弹枪：不能装消音器（无枪口行）", fx_keys.call() == str(["scope", "grip", "riser", "ammo"]),
+		fx_keys.call())
+	main._range_pick_gun("ash12")
+	await frames(3)
+	var fx_ammo_items: Array = []
+	for fx_r0 in main.hud._pad_fit_rows:
+		if str((fx_r0 as Dictionary)["key"]) == "ammo":
+			fx_ammo_items = (fx_r0 as Dictionary)["items"]
+	var fx_has_dup := false
+	for fx_ai0 in fx_ammo_items:
+		if str((fx_ai0 as Dictionary)["id"]) == "duplex":
+			fx_has_dup = true
+	check("ASH-12：专属件行（旋风导气）+ 弹种含双头弹", fx_keys.call().contains("mods") and fx_has_dup)
+	check("ASH-12 未买旋风：弹容原厂 20", main.guns._mag_cap("ash12") == 20)
+	(main.hud._pad_fit_btns["mods|cyclone"] as Button).pressed.emit()
+	await frames(3)
+	check("临时旋风导气（未买）：弹容 60 + 环境变量含 cyclone + 专属件键变",
+		main.guns._mag_cap("ash12") == 60
+		and OS.get_environment("HD_M14_MODS").contains("cyclone")
+		and main.guns._mods_key("ash12") == "cyclone")
+	check("临时旋风：真实解锁未被写、现金未动", fx_untouched.call())
+	# 带着临时专属件直接换枪：环境变量必须同步撤掉（否则换回来数值原厂、枪模还带件）
+	main._range_pick_gun("m4a1")
+	await frames(3)
+	var fx_env0 := ""
+	for fx_mid0 in fx_st.m14_mods:
+		fx_env0 += str(fx_mid0) + ","
+	check("带临时专属件换枪：临时层清空 + 环境变量同步还原", main._range_fit.is_empty()
+		and OS.get_environment("HD_M14_MODS") == fx_env0, "env=[%s]" % OS.get_environment("HD_M14_MODS"))
+	main._range_pick_gun("ash12")
+	await frames(3)
+	check("换回 ASH-12：按真实解锁态（未买旋风 = 原厂 20 发、专属件键空）",
+		main.guns._mag_cap("ash12") == 20 and main.guns._mods_key("ash12") == ""
+		and OS.get_environment("HD_M14_MODS") == fx_env0)
+	# 离场：临时层清空、环境变量还原；进实战同样清
+	main._close_range_pad()
+	main._back_to_lobby()
+	await frames(10)
+	var fx_env_exp := ""
+	for fx_mid in fx_st.m14_mods:
+		fx_env_exp += str(fx_mid) + ","
+	check("离场：临时层清空 + 环境变量还原成真实解锁态", main._range_fit.is_empty()
+		and main._range_fit_gun == "" and OS.get_environment("HD_M14_MODS") == fx_env_exp
+		and main._eff_ammo("ash12") == fx_st.ammo_kind_of("ash12"))
+	main._enter_range()
+	await frames(3)
+	main._range_set_fit("sup", "1")
+	main._range_set_fit("scope", "thermal")
+	check("靶场直接改临时件（未点过枪 = 出发配装主武器）", main._eff_sup("rifle")
+		and str((main._scope_for("rifle") as Dictionary)["kind"]) == "thermal"
+		and main._range_fit_gun == "rifle" and main._range_gun == "")
+	main._start_mission({"primary": "rifle", "secondary": "pistol"})
+	await frames(3)
+	check("进实战清临时层：实战只认真实装配（消音器/瞄具/弹种回真实值）",
+		main._range_fit.is_empty() and not main.guns._sup_on("rifle")
+		and str((main._scope_for("rifle") as Dictionary)["kind"]) == "iron"
+		and main._eff_ammo("rifle") == fx_st.ammo_kind_of("rifle")
+		and OS.get_environment("HD_M14_MODS") == fx_env_exp)
+	# 旧 bug 回归锁：同枪在大厅换瞄具再出击，枪模必须重挂（旧版 enter 同枪复用枪架、
+	# 重建条件缺瞄具——镜体不换）
+	main._raid_live = false   # 下面的重进不走「放弃 = 阵亡」清装备
+	main._back_to_lobby()
+	await frames(4)
+	fx_st.scopes_owned.append("reddot")
+	fx_st.scope_fit["rifle"] = "iron"
+	main._start_mission({"primary": "rifle", "secondary": "pistol"})
+	await frames(4)
+	var fx_mh0: Node = main.guns._guns["primary"]["holder"]
+	var fx_mv0: int = fx_uni.call(fx_mh0)
+	main._raid_live = false
+	fx_st.scope_fit["rifle"] = "reddot"
+	main._start_mission({"primary": "rifle", "secondary": "pistol"})
+	await frames(4)
+	check("大厅换镜再出击（同枪）：枪模重挂、镜体换成新镜",
+		main.guns._guns["primary"]["holder"] != fx_mh0
+		and fx_uni.call(main.guns._guns["primary"]["holder"]) != fx_mv0
+		and str((main._scope_for("rifle") as Dictionary)["kind"]) == "reddot",
+		"顶点 %d → %d" % [fx_mv0, fx_uni.call(main.guns._guns["primary"]["holder"])])
+	main._raid_live = false
+	main._back_to_lobby()
+	await frames(4)
+	# 夹具还原（全字段回测前；不存档）
+	fx_st.scopes_owned.assign(fx_snap["scopes"])
+	fx_st.grips_owned.assign(fx_snap["grips"])
+	fx_st.rear_grips_owned.assign(fx_snap["rear"])
+	fx_st.risers_owned = bool(fx_snap["risers"])
+	fx_st.sup_owned.assign(fx_snap["sup_owned"])
+	fx_st.sup_off.assign(fx_snap["sup_off"])
+	fx_st.m14_mods.assign(fx_snap["mods"])
+	fx_st.ammo_kind = (fx_snap["ammo_kind"] as Dictionary).duplicate(true)
+	fx_st.ammo_kinds_owned = (fx_snap["ammo_owned"] as Dictionary).duplicate(true)
+	fx_st.scope_fit = (fx_snap["scope_fit"] as Dictionary).duplicate(true)
+	fx_st.grip_fit = (fx_snap["grip_fit"] as Dictionary).duplicate(true)
+	fx_st.rear_grip_fit = (fx_snap["rear_fit"] as Dictionary).duplicate(true)
+	fx_st.riser_fit = (fx_snap["riser_fit"] as Dictionary).duplicate(true)
+	fx_st.guns_owned.assign(fx_snap["guns"])
+	fx_st.loadout = (fx_snap["loadout"] as Dictionary).duplicate(true)
+	fx_st.cash = int(fx_snap["cash"])
+	main._sync_m14_mods_env()
+	main.lobby._refresh_all()
+	await frames(2)
+
 	# 10d. 大厅 3D 场景（2026-10 三角洲式改版回归）：own_world_3d 独立视口在位 /
 	#      干员节点在位 / 大厅可见+出发页=场景激活 / 换枪当场重建手持枪 /
 	#      节点数与面数红线（数值断言防布景膨胀，性能红线 ≥55 帧的形状面预算）

@@ -22,6 +22,8 @@ signal pad_mode(i: int)          # 靶场平板：移动速度四档按钮
 signal pad_armor(lv: int)        # 靶场平板：假人护甲 1~6 按钮
 signal pad_hp(v: float)          # 靶场平板：假人血量 100~800 滑条
 signal pad_gun(gid: String)      # 靶场平板：「自由选枪」页点了某把枪（免费试打，不需要拥有）
+signal pad_fit(key: String, id: String)   # 靶场平板：临时配件点了某项（瞄具/握把/弹种 = 选中件，消音器/增高架/专属件 "1" = 开）
+signal pad_fit_reset             # 靶场平板：「恢复我的真实装配」（临时层整层撤掉）
 signal pad_closed
 
 const COL_TEXT := Color(0.85, 0.87, 0.82)
@@ -91,6 +93,12 @@ var _pad_gun_brief: Label            # 速览：所指/当前枪的名称、持�
 var _pad_gun_groups: Array = []      # main 喂入：[{name, guns:[{id,name,short,price,owned,desc}]}]
 var _pad_gun_grp: int = 0            # 当前类目的 groups 下标
 var _pad_gun_cur: String = ""        # 当前上手的枪 id
+var _pad_fit_box: VBoxContainer      # 「临时配件」栏各行容器（2026-12-25，选枪页右栏）
+var _pad_fit_title: Label            # 临时配件栏标题（枪名 + 临时/真实态）
+var _pad_fit_rows: Array = []        # main 喂入：[{key, label, items:[{id,name,owned,on,desc}]}]
+var _pad_fit_btns: Dictionary = {}   # "key|id" → 按钮（断言/探针按压下态）
+var _pad_fit_gun_name: String = ""   # 标题里的枪名
+var _pad_fit_trial: bool = false     # 标题态：true = 有临时件在生效
 var _score_seen := false
 var _extract_panel: Control
 var _extract_label: Label
@@ -1051,7 +1059,8 @@ func _refresh_pad_armor(lv: int) -> void:
 
 ## ===== 平板「自由选枪」页（2026-12-25 用户「在靶场能自由选枪，不用买了之后再装备才能在靶场试枪」）=====
 
-## 切页：0 靶标设置（原控制项，460×530）/ 1 自由选枪（780×470，跨开关记忆当前页）
+## 切页：0 靶标设置（原控制项，460×530）/ 1 自由选枪（1240×540，左选枪右临时配件；
+## 跨开关记忆当前页）
 func _pad_set_tab(i: int) -> void:
 	_pad_tab = i
 	for k in _pad_tab_btns.size():
@@ -1068,39 +1077,145 @@ func _pad_set_tab(i: int) -> void:
 		_pad_panel.offset_right = 230
 		_pad_panel.offset_bottom = 265
 	else:
-		_pad_panel.offset_left = -390
-		_pad_panel.offset_top = -235
-		_pad_panel.offset_right = 390
-		_pad_panel.offset_bottom = 235
+		_pad_panel.offset_left = -620
+		_pad_panel.offset_top = -270
+		_pad_panel.offset_right = 620
+		_pad_panel.offset_bottom = 270
 
 
-## 选枪页骨架：说明行 + 类目页签 + 枪按钮格 + 速览；类目与按钮由
-## set_pad_gun_groups 喂入（main 每次开平板按当前持有态重建）
+## 选枪页骨架（2026-12-25 两栏）：左栏 = 说明行 + 类目页签 + 枪按钮格 + 速览，
+## 类目与按钮由 set_pad_gun_groups 喂入；右栏 = 「临时配件」（标题/恢复钮 + 说明 +
+## 各行容器，set_pad_fit 喂入）——用户「可以临时装瞄具、握把这类配件」
 func _build_pad_gun_page() -> VBoxContainer:
 	var page := VBoxContainer.new()
 	page.add_theme_constant_override("separation", 8)
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 16)
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	page.add_child(cols)
+	# ---- 左栏：自由选枪 ----
+	var left := VBoxContainer.new()
+	left.add_theme_constant_override("separation", 8)
+	left.custom_minimum_size = Vector2(520, 0)
+	cols.add_child(left)
 	var hint := Label.new()
 	hint.text = ("点任意枪即换到手上试打——不用先购买、装备。橙色 = 你还没买的枪"
-			+ "（商店价见下方速览）；配件沿用你给这把枪装过的（没装过 = 原厂机瞄）。"
+			+ "（商店价见下方速览）。右侧还能临时装瞄具、握把等配件，同样不用买；"
 			+ "不改出发配装和库存。")
 	hint.add_theme_font_size_override("font_size", 15)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.custom_minimum_size = Vector2(0, 44)
-	page.add_child(hint)
+	left.add_child(hint)
 	_pad_gun_chips = HBoxContainer.new()
 	_pad_gun_chips.add_theme_constant_override("separation", 8)
-	page.add_child(_pad_gun_chips)
+	left.add_child(_pad_gun_chips)
 	_pad_gun_grid = GridContainer.new()
-	_pad_gun_grid.columns = 6
+	_pad_gun_grid.columns = 5
 	_pad_gun_grid.add_theme_constant_override("h_separation", 8)
 	_pad_gun_grid.add_theme_constant_override("v_separation", 8)
-	page.add_child(_pad_gun_grid)
+	left.add_child(_pad_gun_grid)
 	_pad_gun_brief = Label.new()
 	_pad_gun_brief.add_theme_font_size_override("font_size", 15)
 	_pad_gun_brief.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_pad_gun_brief.custom_minimum_size = Vector2(0, 66)
-	page.add_child(_pad_gun_brief)
+	left.add_child(_pad_gun_brief)
+	# ---- 右栏：临时配件 ----
+	var right := VBoxContainer.new()
+	right.add_theme_constant_override("separation", 8)
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cols.add_child(right)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 10)
+	right.add_child(head)
+	_pad_fit_title = Label.new()
+	_pad_fit_title.add_theme_font_size_override("font_size", 16)
+	_pad_fit_title.add_theme_color_override("font_color", Color(0.3, 0.9, 0.8))
+	_pad_fit_title.clip_text = true
+	_pad_fit_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pad_fit_title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(_pad_fit_title)
+	var reset_btn := Button.new()
+	reset_btn.text = "恢复我的真实装配"
+	reset_btn.add_theme_font_size_override("font_size", 14)
+	reset_btn.custom_minimum_size = Vector2(0, 34)
+	reset_btn.pressed.connect(func(): pad_fit_reset.emit())
+	head.add_child(reset_btn)
+	var note := Label.new()
+	note.text = ("临时件只在靶场这把枪上生效：不用购买，不改你的装配/库存/现金；"
+			+ "青色压下 = 当前装着，橙色 = 你还没买的（免费试件）。换枪或离场即还原。")
+	note.add_theme_font_size_override("font_size", 13)
+	note.add_theme_color_override("font_color", Color(0.85, 0.87, 0.82, 0.72))
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size = Vector2(0, 40)
+	right.add_child(note)
+	_pad_fit_box = VBoxContainer.new()
+	_pad_fit_box.add_theme_constant_override("separation", 6)
+	right.add_child(_pad_fit_box)
+	_rebuild_pad_fit()   # 平板可能被 set_pad_fit 之前的数据喂过（建页时补灌）
 	return page
+
+
+## main 喂入：临时配件各行 + 枪名 + 是否有临时件在生效（每次开平板/换枪/点配件后刷）
+func set_pad_fit(rows: Array, gun_name: String, trial := false) -> void:
+	_pad_fit_rows = rows
+	_pad_fit_gun_name = gun_name
+	_pad_fit_trial = trial
+	_rebuild_pad_fit()
+
+
+## 按喂入数据重建临时配件各行：行 = [标签 62 宽 | 选项流]；选项为切换钮——
+## 青色压下 = 当前装着，橙字 = 未拥有（免费试件），tooltip 带持有态与简介
+func _rebuild_pad_fit() -> void:
+	if _pad_fit_box == null:
+		return   # 平板还没建：数据已存，_build_pad_gun_page 末尾会来灌
+	if _pad_fit_title != null:
+		_pad_fit_title.text = "临时配件 · %s%s" % [_pad_fit_gun_name,
+				"（临时装配中）" if _pad_fit_trial else "（= 我的真实装配）"]
+	# 延迟释放：点选项 → main 回调 set_pad_fit → 走到这里时，发信号的按钮还在发射
+	# 链上，直接 free 会报「信号发射中对象被释放」（先标记再摘，帧末统一回收）
+	for c in _pad_fit_box.get_children():
+		_pad_fit_box.remove_child(c)
+		c.queue_free()
+	_pad_fit_btns.clear()
+	for r0 in _pad_fit_rows:
+		var r: Dictionary = r0
+		var key := str(r.get("key", ""))
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		_pad_fit_box.add_child(row)
+		var lab := Label.new()
+		lab.text = str(r.get("label", key))
+		lab.add_theme_font_size_override("font_size", 14)
+		lab.custom_minimum_size = Vector2(62, 32)
+		lab.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(lab)
+		var flow := HFlowContainer.new()
+		flow.add_theme_constant_override("h_separation", 6)
+		flow.add_theme_constant_override("v_separation", 6)
+		flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(flow)
+		for it0 in (r.get("items", []) as Array):
+			var it: Dictionary = it0
+			var iid := str(it.get("id", ""))
+			var owned := bool(it.get("owned", true))
+			var b := Button.new()
+			b.text = str(it.get("name", iid))
+			b.toggle_mode = true
+			b.set_pressed_no_signal(bool(it.get("on", false)))
+			b.clip_text = true
+			b.custom_minimum_size = Vector2(0, 32)
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b.add_theme_font_size_override("font_size", 14)
+			b.add_theme_color_override("font_pressed_color", Color(0.3, 0.9, 0.8))
+			if not owned:
+				b.add_theme_color_override("font_color", COL_ACCENT)
+				b.add_theme_color_override("font_hover_color", Color(1, 0.82, 0.56))
+			b.tooltip_text = "%s · %s\n%s" % [str(it.get("name", iid)),
+					"已拥有" if owned else "未拥有 · 靶场免费试件", str(it.get("desc", ""))]
+			var k_cap := key
+			b.pressed.connect(func(): pad_fit.emit(k_cap, iid))
+			flow.add_child(b)
+			_pad_fit_btns["%s|%s" % [key, iid]] = b
 
 
 ## main 开平板时喂入：分组枪册（含持有态/价格/短名）+ 当前上手的枪

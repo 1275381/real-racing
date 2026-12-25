@@ -1095,9 +1095,10 @@ func skin_paint_of(gun_id: String) -> Dictionary:
 
 
 ## 当前枪握把的垂直后坐乘数（共振前握把 vy_mul 专属；无该字段 = recoil_mul，
-## 未装 = 1.0）——hd_guns 后坐 pitch 轴消费
-func grip_vy_mul(gun_id: String) -> float:
-	var gid := str(grip_fit.get(gun_id, "none"))
+## 未装 = 1.0）——hd_guns 后坐 pitch 轴消费。grip_id 非空 = 按该件算（2026-12-25
+## 靶场临时配件：main 传试枪临时握把，不写 grip_fit）；空 = 读真实装配
+func grip_vy_mul(gun_id: String, grip_id := "") -> float:
+	var gid := grip_id if grip_id != "" else str(grip_fit.get(gun_id, "none"))
 	if gid == "none":
 		return 1.0
 	var gr := Guns.grip_by_id(gid)
@@ -1108,9 +1109,9 @@ func grip_vy_mul(gun_id: String) -> float:
 	return maxf(0.0, float(gr.get("recoil_mul", 1.0)))
 
 
-## 当前枪握把的 (recoil_mul, ads_mul)；未装 = (1.0, 1.0)
-func grip_muls(gun_id: String) -> Vector2:
-	var gid := str(grip_fit.get(gun_id, "none"))
+## 当前枪握把的 (recoil_mul, ads_mul)；未装 = (1.0, 1.0)。grip_id 口径同 grip_vy_mul
+func grip_muls(gun_id: String, grip_id := "") -> Vector2:
+	var gid := grip_id if grip_id != "" else str(grip_fit.get(gun_id, "none"))
 	if gid == "none":
 		return Vector2.ONE
 	var gr := Guns.grip_by_id(gid)

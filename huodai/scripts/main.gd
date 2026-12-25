@@ -54,6 +54,12 @@ var _raid_wear := {}                 # 本局各枪磨损（开火发数 × DUR_
 var _raid_insured := false           # 本局出发时投了保
 var _last_deploy := {}               # 上次出发参数（重开沿用地图/天气/保险，不退回默认晴天裸局）
 var _range_gun := ""                 # 靶场试枪的主武器（空 = 出发配装；免费试打不需要拥有，离场清）
+# 靶场临时配件（2026-12-25 用户「可以临时装瞄具、握把这类配件」）：覆盖层——所有
+# 配件查询（_eff_*）先看它、没有才读真实装配。键 = scope/grip/rear_grip（配件 id）、
+# sup/riser（bool）、mods（该枪专属件已装 id 数组）、ammo（弹种 id）；只属于当前试枪
+# （换枪清空），不写 stash——持有/装配/现金一概不动，离场即忘
+var _range_fit: Dictionary = {}
+var _range_fit_gun := ""             # 临时配件属于哪把试枪
 var _tut := -1                       # 首局引导步骤：-1 关 / 0 搜箱 / 1 看指南针 / 2 撤离
 var _tut_face_t := 0.0               # 第 2 步：对准撤离点的持续秒数
 const TUT_TEXT := [
@@ -92,14 +98,19 @@ func _ready() -> void:
 	guns.targets = targets
 	guns.scope_provider = _scope_for
 	guns.reserve_provider = _reserve_for
-	# M14 专属配件解锁态（2026-10）：查询闭包 + 环境变量（静态工厂视觉件用）
-	guns.m14_mods_provider = func(mid: String): return stash.m14_mods_on(mid)
-	# 通用前握把（GRIPS）查询闭包——2026-10-27 接活（此前 provider 悬空）
-	guns.grip_muls_provider = func(gid: String): return stash.grip_muls(gid)
-	guns.grip_vy_provider = func(gid: String): return stash.grip_vy_mul(gid)
-	guns.riser_provider = func(gid: String): return stash.riser_on(gid)
+	# 通用配件键（2026-12-25）：瞄具/前握把/后握把/增高架——enter 同枪复用枪架时
+	# 比对，变了就重挂枪模（大厅换镜再出击旧版不换镜体；靶场临时配件同链）
+	guns.fit_key_provider = _fit_key
+	# M14 专属配件解锁态（2026-10）：查询闭包 + 环境变量（静态工厂视觉件用）；
+	# 2026-12-25 起经 _fit_mod_on（靶场试枪临时清单优先，否则 stash 解锁态）
+	guns.m14_mods_provider = _fit_mod_on
+	# 通用前握把（GRIPS）查询闭包——2026-10-27 接活（此前 provider 悬空）；
+	# 第二参 = 有效握把（靶场临时件），空则 stash 内部读真实装配
+	guns.grip_muls_provider = func(gid: String): return stash.grip_muls(gid, _eff_grip(gid))
+	guns.grip_vy_provider = func(gid: String): return stash.grip_vy_mul(gid, _eff_grip(gid))
+	guns.riser_provider = func(gid: String): return _eff_riser(gid)
 	# 后握把（2026-10-29 幻影后握把）：per-gun 装配 id 查询（视觉挂件 + ads_mul 同源）
-	guns.rear_grip_provider = func(gid: String): return stash.rear_grip_id(gid)
+	guns.rear_grip_provider = func(gid: String): return _eff_rear_grip(gid)
 	guns.hit_enemy.connect(_on_hit_enemy)
 	guns.fired.connect(_on_player_fired)
 	# 靶场 2.0：假人血量制命中反馈（hitmark + 倒靶播报）
@@ -107,7 +118,7 @@ func _ready() -> void:
 	# 第四阶段：耐久（库存耐久 − 本局磨损）/ 消音器（stash 按枪查）/ 卡壳播报
 	guns.dur_provider = func(gid: String) -> float:
 		return stash.dur_of(gid) - float(_raid_wear.get(gid, 0.0))
-	guns.sup_provider = func(gid: String) -> bool: return stash.suppressed(gid)
+	guns.sup_provider = func(gid: String) -> bool: return _eff_sup(gid)
 	guns.jammed.connect(func(): hud.feed("卡壳！%s 耐久 %d%% —— 回大厅改枪台维修" % [
 		str(Guns.gun_by_id(guns.cur_id).get("name", guns.cur_id)),
 		int(stash.dur_of(guns.cur_id) - float(_raid_wear.get(guns.cur_id, 0.0)))],
@@ -162,10 +173,12 @@ func _ready() -> void:
 	hud.pad_armor.connect(func(lv: int): targets.set_armor_lv(lv))
 	hud.pad_hp.connect(func(v: float): targets.set_dummy_hp(v))
 	hud.pad_gun.connect(_range_pick_gun)
+	hud.pad_fit.connect(_range_set_fit)
+	hud.pad_fit_reset.connect(_range_reset_fit)
 	hud.pad_closed.connect(_close_range_pad)
-	# 弹种信息（靶场假人甲结算与士兵同源：dmg_mul/pen）
+	# 弹种信息（靶场假人甲结算与士兵同源：dmg_mul/pen；靶场临时弹种经 _eff_ammo）
 	guns.ammo_provider = func(gid: String) -> Dictionary:
-		return Guns.ammo_by_id(stash.ammo_kind_of(gid))
+		return Guns.ammo_by_id(_eff_ammo(gid))
 	# 枪械皮肤重涂表（2026-11-08 疾光魅影首枪；合体后按原色匹配）
 	guns.skin_paint_provider = func(gid: String) -> Dictionary:
 		return stash.skin_paint_of(gid)
@@ -271,12 +284,71 @@ func _register_inputs() -> void:
 func _scope_for(gun_id: String) -> Dictionary:
 	if gun_id == "sniper":
 		return {"kind": "sniper", "zoom": 6.0}
-	var fit: String = str(stash.scope_fit.get(gun_id, "iron"))
-	if fit != "iron" and fit != "" and stash.owns_scope(fit):
+	var fit: String = _eff_scope(gun_id)
+	# 靶场临时瞄具不需要拥有（试枪用）；真实装配仍须持有才算装上
+	var trial: bool = _fit_trial(gun_id) and _range_fit.has("scope")
+	if fit != "iron" and fit != "" and (trial or stash.owns_scope(fit)):
 		var sc: Dictionary = Guns.scope_by_id(fit)
 		if not sc.is_empty():
 			return {"kind": str(sc.get("kind", "iron")), "zoom": float(sc.get("zoom", 1.0))}
 	return {"kind": "iron", "zoom": 1.0}
+
+## ---- 靶场临时配件覆盖层（2026-12-25 用户「可以临时装瞄具、握把这类配件」）----
+## 试枪中且问的正是带临时配件的那把枪 = 试枪态；其余（大厅/实战/别的枪）一律读
+## stash 真实装配。覆盖字典只装「被临时改过的项」，没改的项沿用真实值
+func _fit_trial(gid: String) -> bool:
+	return mode == Mode.RANGE and gid != "" and gid == _range_fit_gun
+
+
+func _eff_scope(gid: String) -> String:
+	if _fit_trial(gid) and _range_fit.has("scope"):
+		return str(_range_fit["scope"])
+	return str(stash.scope_fit.get(gid, "iron"))
+
+
+func _eff_grip(gid: String) -> String:
+	if _fit_trial(gid) and _range_fit.has("grip"):
+		return str(_range_fit["grip"])
+	return str(stash.grip_fit.get(gid, "none"))
+
+
+func _eff_rear_grip(gid: String) -> String:
+	if _fit_trial(gid) and _range_fit.has("rear_grip"):
+		return str(_range_fit["rear_grip"])
+	return stash.rear_grip_id(gid)
+
+
+func _eff_riser(gid: String) -> bool:
+	if _fit_trial(gid) and _range_fit.has("riser"):
+		return bool(_range_fit["riser"])
+	return stash.riser_on(gid)
+
+
+func _eff_sup(gid: String) -> bool:
+	if _fit_trial(gid) and _range_fit.has("sup"):
+		return bool(_range_fit["sup"])
+	return stash.suppressed(gid)
+
+
+func _eff_ammo(gid: String) -> String:
+	if _fit_trial(gid) and _range_fit.has("ammo"):
+		return str(_range_fit["ammo"])
+	return stash.ammo_kind_of(gid)
+
+
+## 专属配件是否装着（hd_guns 数值/弹容/重挂键都经它）：归试枪所有的件以临时
+## 清单为准，其余件照 stash 解锁态。专属件 id 全局唯一（Guns.mod_def 注）
+func _fit_mod_on(mid: String) -> bool:
+	if _fit_trial(_range_fit_gun) and _range_fit.has("mods") \
+			and Guns.mods_of_gun(_range_fit_gun).has(mid):
+		return (_range_fit["mods"] as Array).has(mid)
+	return stash.m14_mods_on(mid)
+
+
+## 通用配件装配键（hd_guns.enter 同枪复用枪架的比对项；见 fit_key_provider 注）
+func _fit_key(gid: String) -> String:
+	return "%s|%s|%s|%s" % [_eff_scope(gid), _eff_grip(gid), _eff_rear_grip(gid),
+			"1" if _eff_riser(gid) else "0"]
 
 ## ---- 极致备弹弹药源（对齐 scope_provider 注入约定）----
 ## 实战（MISSION）：备弹取 stash 库存（首读缺键 = 一次性送满额礼物），局终回收；
@@ -288,13 +360,21 @@ func _reserve_for(gun_id: String) -> int:
 	return stash.ammo_of(gun_id)
 
 ## M14 专属配件解锁态 → 环境变量（静态枪匠工厂 _ar_build 读它挂视觉件；
-## stash.changed 时刷新——购买配件后下次建枪即带件）
+## stash.changed 时刷新——购买配件后下次建枪即带件）。靶场试枪改过专属件时，
+## 该枪的件换成临时清单（试枪件不必拥有；真实解锁的那件临时卸了也不挂）——
+## 只动环境变量，不动 stash
 func _sync_m14_mods_env() -> void:
 	if stash == null:
 		return
+	var trial_mods: bool = _fit_trial(_range_fit_gun) and _range_fit.has("mods")
 	var env := ""
 	for mid in stash.m14_mods:
+		if trial_mods and Guns.mods_of_gun(_range_fit_gun).has(str(mid)):
+			continue
 		env += str(mid) + ","
+	if trial_mods:
+		for mid in _range_fit["mods"]:
+			env += str(mid) + ","
 	OS.set_environment("HD_M14_MODS", env)
 
 ## 撤离回收：把两把枪剩余备弹写回库存并存档（「买多少就用多少」）。
@@ -309,6 +389,7 @@ func _reclaim_ammo() -> void:
 func _start_mission(loadout: Dictionary) -> void:
 	mode = Mode.MISSION
 	_range_gun = ""   # 靶场试枪记忆不跨模式
+	_range_clear_fit()   # 临时配件同理：实战只认真实装配
 	hud.set_ttk("")   # TTK 只属于靶场（左上角标签离场清空）
 	# 天气变体（阶段 C）：先设全局（AI 视距/枪声半径/战利品运气都读它）再重置世界
 	HDData.variant = str(loadout.get("variant", "clear"))
@@ -501,6 +582,8 @@ func _enter_range() -> void:
 	hud.set_menu_mode("range")    # 暂停菜单/弹药 HUD 按模式分化：靶场=靶场暂停+备弹 ∞
 	if hud.pad_open:
 		hud.set_pad_gun(guns.cur_id)   # 平板开着重进靶场（探针/异常路径）：选枪页亮点跟上
+		hud.set_pad_fit(_pad_fit_rows(_range_fit_target()), _pad_fit_title(),
+				not _range_fit.is_empty())   # 临时配件页同步
 	hud.set_raid_visible(true)
 	hud.set_score_visible(true)
 	hud.set_score(targets.score, targets.best)
@@ -530,6 +613,7 @@ func _back_to_lobby() -> void:
 	hud.set_danger(false)
 	hud.set_extract(0.0, 1.0)
 	_range_gun = ""   # 试枪记忆不带出靶场：大厅仍持出发配装
+	_range_clear_fit()   # 临时配件同理（大厅持枪/改枪台预览都读真实装配）
 	lobby.show_lobby()
 	_apply_mode_visuals()
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
@@ -690,7 +774,7 @@ func _on_hit_enemy(kind: String, idx: int, point: Vector3, dmg: float, head: boo
 		hud.hitmark(head, bool(rk.get("killed", false)), bool(rk.get("armor", false)))
 		audio.play_hit()
 		return
-	var ammo: Dictionary = Guns.ammo_by_id(stash.ammo_kind_of(guns.cur_id))
+	var ammo: Dictionary = Guns.ammo_by_id(_eff_ammo(guns.cur_id))   # 靶场临时弹种经 _eff_ammo
 	# 双头弹（pen≥90）：无视护甲全额直伤——甲不磨损不折减
 	if int(ammo.get("pen", 2)) >= 90:
 		var rb: Dictionary = soldiers.apply_hit(idx, dmg * float(ammo.get("dmg_mul", 1.0)),
@@ -717,6 +801,8 @@ func _open_range_pad() -> void:
 	hud.open_range_pad(targets.range_dist, targets.mover_dist, targets.swing_mode,
 			targets.armor_lv, targets.dummy_hp_max)
 	hud.set_pad_gun_groups(_pad_gun_groups(), guns.cur_id)   # 「自由选枪」页按当前持有态刷新
+	hud.set_pad_fit(_pad_fit_rows(_range_fit_target()), _pad_fit_title(),
+				not _range_fit.is_empty())   # 临时配件页按有效装配刷新
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 
 
@@ -745,11 +831,148 @@ func _range_pick_gun(gid: String) -> void:
 		return
 	if gid != guns.cur_id:
 		_range_gun = gid
+		_range_fit = {}   # 临时配件只属于上一把试枪，换枪即清（新枪按真实装配上）
+		_range_fit_gun = ""
+		_sync_m14_mods_env()   # 上一把的临时专属件从环境变量撤掉（枪匠视觉件读它）
 		guns.enter(_range_loadout())
 	hud.set_pad_gun(gid)
+	hud.set_pad_fit(_pad_fit_rows(_range_fit_target()), _pad_fit_title(), not _range_fit.is_empty())
 	if not stash.guns_owned.has(gid):
 		hud.toast("靶场试枪：%s（未拥有 · 免费试打，不改配装）"
 				% String(Guns.gun_by_id(gid).get("name", gid)), Color(0.49, 0.89, 0.66))
+
+
+## 临时配件清空（离场/进实战/换枪）：环境变量同步还原成真实解锁态
+func _range_clear_fit() -> void:
+	_range_fit = {}
+	_range_fit_gun = ""
+	_sync_m14_mods_env()
+
+
+## 临时配件的作用对象 = 靶场主武器（试枪那把；没点过枪就是出发配装的主武器）
+func _range_fit_target() -> String:
+	if mode != Mode.RANGE:
+		return ""
+	return str(_range_loadout().get("primary", ""))
+
+
+## 平板临时配件页标题：当前试枪名
+func _pad_fit_title() -> String:
+	var gid := _range_fit_target()
+	return "" if gid == "" else String(Guns.gun_by_id(gid).get("name", gid))
+
+
+## 平板「临时配件」点选：该项在临时层里切换（瞄具/握把类 = 选哪件，消音器/增高架/
+## 专属件 = 开关），随即重挂枪模——平板保持打开。只写 _range_fit，不碰 stash
+func _range_set_fit(key: String, id: String) -> void:
+	var gid := _range_fit_target()
+	if gid == "":
+		return
+	_range_fit_gun = gid
+	if key == "mods":
+		var arr: Array = (_range_fit["mods"] as Array).duplicate() if _range_fit.has("mods") \
+				else _range_real_mods(gid)
+		if arr.has(id):
+			arr.erase(id)
+		else:
+			arr.append(id)
+		_range_fit["mods"] = arr
+	elif key == "sup" or key == "riser":
+		_range_fit[key] = id == "1"
+	else:
+		_range_fit[key] = id
+	_sync_m14_mods_env()
+	guns.enter(_range_loadout())
+	hud.set_pad_fit(_pad_fit_rows(gid), _pad_fit_title(), not _range_fit.is_empty())
+
+
+## 「恢复我的真实装配」：临时层整层撤掉，枪模回真实装配
+func _range_reset_fit() -> void:
+	var gid := _range_fit_target()
+	if gid == "":
+		return
+	_range_fit = {}
+	_range_fit_gun = ""
+	_sync_m14_mods_env()
+	guns.enter(_range_loadout())
+	hud.set_pad_fit(_pad_fit_rows(gid), _pad_fit_title(), not _range_fit.is_empty())
+
+
+## 该枪真实装着的专属件 id（临时层「专属件」行的起点）
+func _range_real_mods(gid: String) -> Array:
+	var out: Array = []
+	for mid in stash.m14_mods:
+		if Guns.mods_of_gun(gid).has(str(mid)):
+			out.append(str(mid))
+	return out
+
+
+## 平板临时配件各行（hd_hud.set_pad_fit 消费）：每行 {key, label, items:[{id, name,
+## owned, on, desc}]}，自上而下 瞄具/前握把/后握把/专属配件/枪口/镜架/弹种。行按枪的
+## 可改装范围出：狙击枪原厂镜不可换不出瞄具/镜架行、后握把只给可装的枪、霰弹枪/
+## AS Val 不能装消音器、弹种按 only 门控。owned = 真实持有（未拥有的橙字，提示这是
+## 免费试件）；on = 当前有效装配（临时层优先，见 _eff_*）
+func _pad_fit_rows(gid: String) -> Array:
+	var rows: Array = []
+	if gid == "" or gid == "knife":
+		return rows
+	var scope_fit: String = _eff_scope(gid)
+	if gid != "sniper":
+		var items: Array = [{"id": "iron", "name": "机瞄",
+			"owned": true, "on": scope_fit == "iron" or scope_fit == "",
+			"desc": "机械瞄具 · 1.0×"}]
+		for sc in Guns.SCOPES:
+			items.append({"id": str(sc["id"]), "name": str(sc["name"]),
+				"owned": stash.owns_scope(str(sc["id"])), "on": scope_fit == str(sc["id"]),
+				"desc": str(sc.get("desc", ""))})
+		rows.append({"key": "scope", "label": "瞄具", "items": items})
+	var grip_fit: String = _eff_grip(gid)
+	var gitems: Array = []
+	for gr in Guns.GRIPS:
+		gitems.append({"id": str(gr["id"]), "name": str(gr["name"]),
+			"owned": gr["id"] == "none" or stash.owns_grip(str(gr["id"])),
+			"on": grip_fit == str(gr["id"]), "desc": str(gr.get("desc", ""))})
+	rows.append({"key": "grip", "label": "前握把", "items": gitems})
+	if HDGuns.rear_grip_ok(gid):
+		var rg_fit: String = _eff_rear_grip(gid)
+		var ritems: Array = []
+		for rg in Guns.REAR_GRIPS:
+			ritems.append({"id": str(rg["id"]), "name": str(rg["name"]),
+				"owned": rg["id"] == "none" or stash.owns_rear_grip(str(rg["id"])),
+				"on": rg_fit == str(rg["id"]), "desc": str(rg.get("desc", ""))})
+		rows.append({"key": "rear_grip", "label": "后握把", "items": ritems})
+	var mods: Dictionary = Guns.mods_of_gun(gid)
+	if not mods.is_empty():
+		var mitems: Array = []
+		for mid in mods.keys():
+			var md: Dictionary = mods[mid]
+			mitems.append({"id": str(mid), "name": str(md.get("name", mid)),
+				"owned": stash.m14_mods.has(str(mid)), "on": _fit_mod_on(str(mid)),
+				"desc": str(md.get("desc", ""))})
+		rows.append({"key": "mods", "label": "专属配件", "items": mitems})
+	if stash.sup_allowed(gid):
+		rows.append({"key": "sup", "label": "枪口", "items": [
+			{"id": "0", "name": "裸枪口", "owned": true, "on": not _eff_sup(gid), "desc": "不装消音器"},
+			{"id": "1", "name": "消音器", "owned": stash.sup_owned.has(gid), "on": _eff_sup(gid),
+				"desc": "枪声只惊动 20 m · 伤害 ×%s" % str(HDData.SUP_DMG_MUL)}]})
+	if gid != "sniper":
+		rows.append({"key": "riser", "label": "镜架", "items": [
+			{"id": "0", "name": "贴轨", "owned": true, "on": not _eff_riser(gid),
+				"desc": "瞄具直接装导轨"},
+			{"id": "1", "name": "增高架", "owned": stash.owns_riser(), "on": _eff_riser(gid),
+				"desc": "红点/全息抬高 · ADS 自动对位"}]})
+	var a_fit: String = _eff_ammo(gid)
+	var aitems: Array = []
+	for ad in Guns.AMMO:
+		var only := str(ad.get("only", ""))
+		if only != "" and only != gid:
+			continue
+		var kinds: Array = stash.ammo_kinds_owned.get(gid, ["lv1"])
+		aitems.append({"id": str(ad["id"]), "name": str(ad["name"]),
+			"owned": str(ad["id"]) == "lv1" or kinds.has(str(ad["id"])),
+			"on": a_fit == str(ad["id"]), "desc": str(ad.get("desc", ""))})
+	rows.append({"key": "ammo", "label": "弹种", "items": aitems})
+	return rows
 
 
 ## 选枪分组（新枪并册自动出现）：冲锋枪/机枪按 hd_guns 册表或名称（老五枪「汤姆逊
@@ -878,7 +1101,8 @@ func _on_player_fired() -> void:
 	if mode == Mode.MISSION and _raid_live:
 		_raid_wear[guns.cur_id] = float(_raid_wear.get(guns.cur_id, 0.0)) + HDData.DUR_PER_SHOT
 		# 消音器：惊动半径 60 → 20 m；雨天再乘变体掩声系数（0.6 → 36/12 m）
-		var quiet: bool = stash.suppressed(guns.cur_id) \
+		# 靶场临时消音器只属于靶场（_fit_trial 守着模式），实战这条仍是真实装配
+		var quiet: bool = _eff_sup(guns.cur_id) \
 				or bool(Guns.gun_by_id(guns.cur_id).get("integral_sup", false))   # AS Val 一体消音
 		var hr: float = (HDData.SUP_HEAR_R if quiet
 				else HDSoldiers.SHOT_HEAR_R) * HDData.v_f("hear", 1.0)
@@ -1102,7 +1326,7 @@ func _step_range(dt: float) -> void:
 				HDTargets.SWING_MODE_NAMES[targets.swing_mode]])
 	# 平板近距提示（靶场内唯一提示写者——闲置时清屏，信道纪律）
 	if targets.pad_near(player.pos):
-		hud.set_prompt("按 F 打开靶场平板（自由选枪 · 调靶）", -1.0)
+		hud.set_prompt("按 F 打开靶场平板（选枪 · 临时配件 · 调靶）", -1.0)
 	else:
 		hud.set_prompt("", 0.0)
 	# 左上角 TTK（2026-11-01 用户需求）：当前枪+弹种+假人甲/血实时推演
@@ -1118,13 +1342,13 @@ func _range_ttk_text() -> String:
 		return ""
 	var g: Dictionary = Guns.gun_by_id(guns.cur_id)
 	var melee := bool(g.get("melee", false))
-	var ammo: Dictionary = {} if melee else Guns.ammo_by_id(stash.ammo_kind_of(guns.cur_id))
+	var ammo: Dictionary = {} if melee else Guns.ammo_by_id(_eff_ammo(guns.cur_id))
 	# 与实战同口径（2026-11 合理性检查）：弹丸数取弹种覆盖或枪自带（霰弹 6 颗——
 	# 旧版只看弹种，霰弹按 1 颗算出 9 发 6.4 s，实际 2 发）、消音器 ×0.92、
 	# 匕首按六级穿透且甲伤 = 伤害
 	var pel := float(ammo.get("pellets", g.get("pellets", 1)))
 	var dmg: float = float(g.get("dmg", 20.0)) * float(ammo.get("dmg_mul", 1.0)) * pel
-	if not melee and stash.suppressed(guns.cur_id):
+	if not melee and _eff_sup(guns.cur_id):
 		dmg *= HDData.SUP_DMG_MUL
 	var ad: float = dmg if melee else float(g.get("ad", 0.0))
 	var pen: int = 6 if melee else int(ammo.get("pen", 2))
@@ -1134,7 +1358,7 @@ func _range_ttk_text() -> String:
 		cd = float(prof.back())
 	# ASH-12 旋风导气（2026-12-20 用户定案）：装了配件射速按 cd_to 推演（0.05s =
 	# 1200 发每分，伤害不变）；只做 cyclone 判定，不顺带动 SR25 套件（不在本次范围）
-	if guns.cur_id == "ash12" and stash.m14_mods_on("cyclone"):
+	if guns.cur_id == "ash12" and _fit_mod_on("cyclone"):
 		cd = float(Guns.ASH12_MODS["cyclone"]["cd_to"])
 	var sim: Dictionary = targets.ttk_sim(dmg, ad, pen, cd, float(g.get("trigger_delay", 0.0)))
 	var ttk := float(sim["ttk"])
