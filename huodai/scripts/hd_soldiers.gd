@@ -90,6 +90,16 @@ const ALERT_TIME := 25.0        # 警觉持续秒数
 const SPREAD_CAP_DIST := 30.0   # 散布增长封顶距离
 const SHOT_HEAR_R := 60.0       # 玩家枪声传播半径（以后加消音器降到 20 m）
 const SPRINT_HEAR_R := 14.0     # 玩家疾跑脚步被听见的半径（步行/蹲走听不见）
+## 只知来弹方向的遇袭（2026-12-26 用户反馈「远处的人受击后能发现我」）：受击/近失
+## 但这一发枪声听不见（超传播半径 / 消音器）——士兵只知道子弹从哪个方向来，
+## 不知道射击者在哪。旧版受击即把玩家眼位写进 last_known、瞬间转身、直接进交战，
+## 隔着墙也朝玩家精确跑过来。现在估一个 20~40 m 外、横向 ±10 m 的点当威胁点：
+## 转身朝那边、找掩体、过去搜；不进交战、不拿玩家确切位置，看得见（视线复测）才还击
+const HURT_GUESS_MIN := 20.0    # 估射击者距离下限（m）
+const HURT_GUESS_MAX := 40.0    # 上限（真距离不参与——近了也不泄底）
+const HURT_DIR_ERR := 10.0      # 横向误差（±m）
+const HURT_SCAN_MIN := 1.0      # 受击转身后到第一次视线复测的最短秒数（远处找枪手要时间）
+const HURT_SCAN_MAX := 1.6      # 上限；+首发反应 ≤1.0 s 仍落在「3 s 内还击」门槛内
 const REACT_MIN := 0.35         # 警觉后首发反应时间
 const REACT_MAX := 1.0
 const COVER_SEARCH_R := 14.0    # 找掩体半径
@@ -316,8 +326,11 @@ func raycast(from: Vector3, dir: Vector3, max_d: float) -> Dictionary:
 	return best
 
 
-## 玩家子弹结算（爆头 ×2 已在 guns 侧乘好）；打死了发 death 动画 + killed 播报
-func apply_hit(i: int, dmg: float, head: bool, ad := 0.0, pen := 2) -> Dictionary:
+## 玩家子弹结算（爆头 ×2 已在 guns 侧乘好）；打死了发 death 动画 + killed 播报。
+## hear_r = 这一发的枪声传播半径（main 按消音器/天气算；刀/手雷走缺省 60 m）——
+## 听得见的受击照旧「即还击」，听不见的只知来弹方向（见 _hurt_alert）
+func apply_hit(i: int, dmg: float, head: bool, ad := 0.0, pen := 2,
+		hear_r: float = SHOT_HEAR_R) -> Dictionary:
 	if i < 0 or i >= soldiers.size():
 		return {"killed": false}
 	var s: Dictionary = soldiers[i]
@@ -346,10 +359,40 @@ func apply_hit(i: int, dmg: float, head: bool, ad := 0.0, pen := 2) -> Dictionar
 			dmg = flesh
 	s["hp"] = float(s["hp"]) - dmg
 	if float(s["hp"]) > 0.0:
-		_alert(s, _peye(), true)   # 受击即还击：转向玩家、120 m 内进入交战、找掩体
+		_hurt_alert(s, _peye(), hear_r)
 		return {"killed": false, "armor": armor_hit}
 	_die(i, true)
 	return {"killed": true}
+
+
+## 受击后的警觉（threat = 射击者真实位置，只用于算方向/距离，不直接下发）：
+## ① 已在交战（看得见/早知道我）或这一发听得见（距玩家 ≤ hear_r）→ 受击即还击：
+##    确切威胁点、转向玩家、进交战、找掩体（原行为，近战口径不变）；
+## ② 听不见（远处 / 消音器）→ 只知来弹方向：威胁点换成 _dir_guess 的估点，走
+##    「听到」分支去搜（不进交战、los 不伪造），第一次视线复测延后 HURT_SCAN——
+##    转身找 1~1.6 s 后才可能看见玩家，看得见才还击
+func _hurt_alert(s: Dictionary, threat: Vector3, hear_r: float) -> void:
+	if str(s["state"]) == "combat" or _pdist(s) <= hear_r:
+		_alert(s, threat, true)
+		return
+	_alert(s, _dir_guess(s, threat, hear_r), false)
+	if not s["dead"] and str(s["state"]) != "combat":
+		s["los_t"] = maxf(float(s["los_t"]), randf_range(HURT_SCAN_MIN, HURT_SCAN_MAX))
+
+
+## 射击者的威胁点：这一发听得见（≤ hear_r）= 真实位置；听不见 = 只知方向——
+## 从士兵位置沿来弹方向量 20~40 m、横向偏 ±10 m 的估点（高度照射击者眼高）
+func _dir_guess(s: Dictionary, threat: Vector3, hear_r: float) -> Vector3:
+	var off := Vector2(threat.x - s["pos"].x, threat.z - s["pos"].z)
+	var d := off.length()
+	if d <= hear_r:
+		return threat
+	var dir := off / maxf(d, 0.01)
+	var lat := Vector2(-dir.y, dir.x)
+	var along := randf_range(HURT_GUESS_MIN, HURT_GUESS_MAX)
+	var side := lat * randf_range(-HURT_DIR_ERR, HURT_DIR_ERR)
+	return Vector3(s["pos"].x + dir.x * along + side.x, threat.y,
+			s["pos"].z + dir.y * along + side.y)
 
 
 ## 阵亡结算（玩家击杀 by_player=true 才发 killed 播报）：搜刮者掉落身上全部
@@ -654,10 +697,11 @@ func hear_shot(src: Vector3, radius: float = SHOT_HEAR_R) -> void:
 
 
 ## 子弹破空：玩家子弹从身边 BULLET_SNAP_R 内飞过（未被墙挡）——60 m 外听不见
-## 枪声，但近失弹的破空声一定听得见，同样警觉（来源方向 = 射手位置）
+## 枪声，但近失弹的破空声一定听得见，同样警觉。威胁点照 _dir_guess：听见了枪声
+## （≤ hear_r）= 射手位置；只听见破空 = 只知来弹方向的估点（不透视射手）
 const BULLET_SNAP_R := 4.0
 
-func hear_bullet(from: Vector3, dir: Vector3) -> void:
+func hear_bullet(from: Vector3, dir: Vector3, hear_r: float = SHOT_HEAR_R) -> void:
 	var d := dir.normalized()
 	for s in soldiers:
 		if s["dead"]:
@@ -673,7 +717,7 @@ func hear_bullet(from: Vector3, dir: Vector3) -> void:
 		if str(s["state"]) == "combat" and bool(s["los_ok"]):
 			s["alert_t"] = ALERT_TIME
 			continue
-		_alert(s, from, false)
+		_alert(s, _dir_guess(s, from, hear_r), false)
 
 
 ## 玩家疾跑脚步：SPRINT_HEAR_R 内巡逻中的兵听见 → 警觉转身搜过来

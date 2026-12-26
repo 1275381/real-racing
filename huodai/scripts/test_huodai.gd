@@ -6132,6 +6132,118 @@ func _run() -> void:
 	main.soldiers.hear_shot(pp0 + Vector3(0, 1.5, 0))
 	check("枪声 60 m 内警觉、80 m 外不受影响", heard_50 and float(subj["alert_t"]) == 0.0)
 
+	# §受击只知方向（2026-12-26 用户反馈「远处的人受击后能发现我」）：枪声听得见
+	#  （≤ 这一半的传播半径）受击即还击照旧；听不见（远处 / 消音器）不拿玩家确切
+	#  位置、不进交战、转身后 1~1.6 s 才第一次视线复测——看得见才还击
+	main.player.enter(pp0)
+	var pe0: Vector3 = pp0 + Vector3(0, 1.55, 0)
+	var sp0 := pp0 + Vector3(30.0, 0, 0)
+	place.call(sp0, PI)   # 背身
+	main.soldiers.apply_hit(0, 10.0, false, 0.0, 2, 60.0)
+	check("30 m 受击（枪声听得见）：即进交战、威胁点 = 玩家眼位（原行为）",
+		str(subj["state"]) == "combat" and bool(subj["los_ok"])
+		and (subj["last_known"] as Vector3).distance_to(pe0) < 0.01,
+		"state=%s lk=%s" % [str(subj["state"]), str(subj["last_known"])])
+	var far_ok := false
+	var far_msg := ""
+	for hi in 12:   # 12 次抽样：估点落位全在「来弹方向 20~41 m、横向 ±10 m」包络里
+		sp0 = pp0 + Vector3(80.0, 0, 0)
+		place.call(sp0, PI)
+		main.soldiers.apply_hit(0, 10.0, false, 0.0, 2, 60.0)
+		var lk: Vector3 = subj["last_known"]
+		var to_lk := Vector2(lk.x - sp0.x, lk.z - sp0.z)
+		var to_p := Vector2(pe0.x - sp0.x, pe0.z - sp0.z)
+		var d_lk: float = to_lk.length()
+		far_ok = (str(subj["state"]) == "search" and not bool(subj["los_ok"])
+			and lk.distance_to(pe0) > 30.0 and d_lk >= 20.0 and d_lk <= 41.4)
+		far_ok = far_ok and to_lk.normalized().dot(to_p.normalized()) > 0.85 \
+			and float(subj["alert_t"]) > 0.0 and float(subj["los_t"]) >= 1.0
+		if not far_ok:
+			far_msg = "state=%s lk=%s d=%.1f dot=%.2f los_t=%.2f" % [str(subj["state"]),
+				str(lk), d_lk, to_lk.normalized().dot(to_p.normalized()), float(subj["los_t"])]
+			break
+	check("80 m 受击（听不见枪声）：不进交战、不拿玩家位置、只知来弹方向、扫视 ≥1 s",
+		far_ok, far_msg)
+	# 扫视延迟内不开火；延迟后开阔视线内仍会找到玩家（「120 m 内还击」门槛不丢）
+	var scan_ok := false
+	var scan_msg := ""
+	for ai2 in 24:
+		var ang2 := TAU * float(ai2) / 24.0
+		var spos2: Vector3 = pp0 + Vector3(sin(ang2), 0.0, cos(ang2)) * 80.0
+		if absf(spos2.x) > 160.0 or absf(spos2.z) > 160.0:
+			continue
+		var eye_s2: Vector3 = Vector3(spos2.x, main.world.ground_height(spos2.x, spos2.z) + 1.5, spos2.z)
+		var to_s2: Vector3 = eye_s2 - pe0
+		if main.world.wall_hit(pe0, to_s2.normalized(), to_s2.length()) < to_s2.length() - 0.5:
+			continue
+		place.call(spos2, ang2)   # 背身（朝外）
+		main.soldiers.apply_hit(0, 10.0, false, 0.0, 2, 60.0)
+		sim.call(0.8)
+		var quiet08: bool = int(subj["shots"]) == 0 and str(subj["state"]) == "search"
+		sim.call(1.6)
+		scan_ok = quiet08 and (str(subj["state"]) == "combat" or int(subj["shots"]) > 0)
+		scan_msg = "quiet08=%s state=%s shots=%d" % [str(quiet08), str(subj["state"]), int(subj["shots"])]
+		if quiet08:
+			break   # 「0.8 s 内不还击」全部方位都成立；找到玩家只验开阔视线那一例
+	check("远处受击：0.8 s 内不还击；开阔视线下 2.4 s 内找到玩家进交战", scan_ok, scan_msg)
+	place.call(pp0 + Vector3(30.0, 0, 0), PI)
+	main.soldiers.apply_hit(0, 10.0, false, 0.0, 2, 20.0)
+	check("30 m 消音器受击（半径 20 m 听不见）：只知方向、不进交战",
+		str(subj["state"]) == "search" and not bool(subj["los_ok"])
+		and float(subj["los_t"]) >= 1.0 and float(subj["alert_t"]) > 0.0,
+		"state=%s los_t=%.2f" % [str(subj["state"]), float(subj["los_t"])])
+	# 近失弹：破空声只给方向；听得见枪声的仍给射手位置（原行为）。摆位要挑
+	# 子弹路径上没墙的方位（hear_bullet 对先撞墙的子弹不警觉）
+	var nb_from: Vector3 = pp0 + Vector3(0, 1.2, 0)
+	var nb_dir := Vector3.ZERO
+	var nb_ok_setup := false
+	for ai3 in 24:
+		var ang3 := TAU * float(ai3) / 24.0
+		var d3 := Vector3(sin(ang3), 0.0, cos(ang3))
+		var p3: Vector3 = pp0 + d3 * 50.0
+		if absf(p3.x) > 160.0 or absf(p3.z) > 160.0:
+			continue
+		if main.world.wall_hit(nb_from, d3, 50.0) < 49.0:
+			continue
+		nb_dir = d3
+		sp0 = p3
+		nb_ok_setup = true
+		break
+	var nb_alert_far := false
+	var nb_lk_far := INF
+	var nb_lk_near := INF
+	if nb_ok_setup:
+		place.call(sp0, 0.0)
+		subj["last_known"] = subj["pos"]
+		main.soldiers.hear_bullet(nb_from, nb_dir, 20.0)
+		nb_alert_far = float(subj["alert_t"]) > 0.0
+		nb_lk_far = (subj["last_known"] as Vector3).distance_to(nb_from)
+		place.call(sp0, 0.0)
+		subj["last_known"] = subj["pos"]
+		main.soldiers.hear_bullet(nb_from, nb_dir, 60.0)
+		nb_lk_near = (subj["last_known"] as Vector3).distance_to(nb_from)
+	check("消音近失弹（听不见枪声）：警觉、威胁点是来弹方向估点而非射手位置",
+		nb_ok_setup and nb_alert_far and nb_lk_far > 6.0,
+		"setup=%s alert=%s lk_d=%.1f" % [str(nb_ok_setup), str(nb_alert_far), nb_lk_far])
+	check("裸枪口近失弹（听得见枪声）：威胁点 = 射手位置（原行为）",
+		nb_ok_setup and nb_lk_near < 0.01, "lk_d=%.1f" % nb_lk_near)
+	# 完整链路（main._on_hit_enemy 按消音器算半径）：40 m 裸枪口 → 交战；消音 → 只知方向
+	place.call(pp0 + Vector3(40.0, 0, 0), PI)
+	main._on_hit_enemy("soldier", 0, subj["pos"] + Vector3(0, 1.05, 0), 10.0, false)
+	var bare_combat: bool = str(subj["state"]) == "combat"
+	var sup_had: bool = main.stash.sup_owned.has("rifle")
+	if not sup_had:
+		main.stash.sup_owned.append("rifle")
+		main.stash.sup_off.erase("rifle")
+	place.call(pp0 + Vector3(40.0, 0, 0), PI)
+	main._on_hit_enemy("soldier", 0, subj["pos"] + Vector3(0, 1.05, 0), 10.0, false)
+	var sup_search: bool = str(subj["state"]) == "search" and float(subj["los_t"]) >= 1.0
+	if not sup_had:
+		main.stash.sup_owned.erase("rifle")
+	check("命中链路按枪声半径分流：40 m 裸枪口进交战 / 装消音器只知方向",
+		bare_combat and sup_search, "bare=%s sup=%s hr_sup=%.0f" % [str(bare_combat),
+		str(sup_search), main._shot_hear_r()])
+
 	# §疾跑脚步：背后 10 m 巡逻兵听见疾跑 → 警觉；步行不触发
 	place.call(pp0 + Vector3(0, 0, 10.0), 0.0)
 	main.player.sprinting = false

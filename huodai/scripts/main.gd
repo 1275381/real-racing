@@ -775,10 +775,13 @@ func _on_hit_enemy(kind: String, idx: int, point: Vector3, dmg: float, head: boo
 		audio.play_hit()
 		return
 	var ammo: Dictionary = Guns.ammo_by_id(_eff_ammo(guns.cur_id))   # 靶场临时弹种经 _eff_ammo
+	# 这一发枪声的传播半径随弹带上：受击的兵听得见 = 受击即还击，听不见（远处/
+	# 消音器）= 只知来弹方向（2026-12-26 用户反馈「远处的人受击后能发现我」）
+	var hear_r: float = _shot_hear_r()
 	# 双头弹（pen≥90）：无视护甲全额直伤——甲不磨损不折减
 	if int(ammo.get("pen", 2)) >= 90:
 		var rb: Dictionary = soldiers.apply_hit(idx, dmg * float(ammo.get("dmg_mul", 1.0)),
-				head, 0.0, 99)
+				head, 0.0, 99, hear_r)
 		hud.hitmark(head, bool(rb.get("killed", false)), false)
 		audio.play_hit()
 		return
@@ -788,7 +791,7 @@ func _on_hit_enemy(kind: String, idx: int, point: Vector3, dmg: float, head: boo
 	var pel := maxi(1, int(ammo.get("pellets", gd.get("pellets", 1))))
 	var res: Dictionary = soldiers.apply_hit(idx, dmg * float(ammo.get("dmg_mul", 1.0)),
 			head, float(gd.get("ad", 0.0)) / float(pel),
-			int(ammo.get("pen", 2)))
+			int(ammo.get("pen", 2)), hear_r)
 	hud.hitmark(head, bool(res.get("killed", false)), bool(res.get("armor", false)))
 	audio.play_hit()
 
@@ -1100,15 +1103,19 @@ func _on_player_fired() -> void:
 		return
 	if mode == Mode.MISSION and _raid_live:
 		_raid_wear[guns.cur_id] = float(_raid_wear.get(guns.cur_id, 0.0)) + HDData.DUR_PER_SHOT
-		# 消音器：惊动半径 60 → 20 m；雨天再乘变体掩声系数（0.6 → 36/12 m）
-		# 靶场临时消音器只属于靶场（_fit_trial 守着模式），实战这条仍是真实装配
-		var quiet: bool = _eff_sup(guns.cur_id) \
-				or bool(Guns.gun_by_id(guns.cur_id).get("integral_sup", false))   # AS Val 一体消音
-		var hr: float = (HDData.SUP_HEAR_R if quiet
-				else HDSoldiers.SHOT_HEAR_R) * HDData.v_f("hear", 1.0)
+		var hr: float = _shot_hear_r()
 		soldiers.hear_shot(player.pos + Vector3(0.0, 1.5, 0.0), hr)
-		# 远处听不到枪声的兵：子弹从身边飞过也会警觉（破空声）
-		soldiers.hear_bullet(player.cam.global_position, -player.cam.global_transform.basis.z)
+		# 远处听不到枪声的兵：子弹从身边飞过也会警觉（破空声）——威胁点按听没
+		# 听见这一发分流（听见 = 射手位置；只听见破空 = 来弹方向估点）
+		soldiers.hear_bullet(player.cam.global_position, -player.cam.global_transform.basis.z, hr)
+
+## 当前这一发的枪声传播半径：消音器 60 → 20 m，雨天等变体再乘掩声系数
+## （0.6 → 36/12 m）。开火警觉与命中结算共用同一口径——受击的兵听没听见这一发
+## 按它判。靶场临时消音器只属于靶场（_fit_trial 守着模式），实战仍是真实装配
+func _shot_hear_r() -> float:
+	var quiet: bool = _eff_sup(guns.cur_id) \
+			or bool(Guns.gun_by_id(guns.cur_id).get("integral_sup", false))   # AS Val 一体消音
+	return (HDData.SUP_HEAR_R if quiet else HDSoldiers.SHOT_HEAR_R) * HDData.v_f("hear", 1.0)
 
 ## 方位角（度，北 = -Z 为 0、顺时针，东 = +X 为 90）
 static func _bearing(dx: float, dz: float) -> float:
