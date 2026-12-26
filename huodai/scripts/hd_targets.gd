@@ -39,6 +39,9 @@ const DIST_DEF := 25.0                  # 默认靶距
 const MOVER_PRESETS := [25.0, 50.0, 75.0]   # 移动靶三档靶距（平板按钮，用户定案）
 const SWING_MODE_NAMES := ["慢速", "中速", "快速", "随机"]
 const SWING_MODE_PERIOD := [3.4, 2.0, 1.0]   # 模式 0/1/2 平移周期（s）；3=随机
+## CQB 房内假人（相对馆心 x/z，房间矩形见 HDData.CQB_*；hd_world 建房）：
+## 3 个面朝西门口的近距靶，调固定/移动靶距都不动，计分 = 距射击线实际米数
+const CQB_DUMMIES := [Vector2(8.6, 4.8), Vector2(10.9, 6.8), Vector2(8.9, 9.8)]
 
 var score: int = 0
 var best: int = 0
@@ -74,8 +77,8 @@ func build(hall_center: Vector3) -> void:
 	_ensure_mats()
 	var fixed_z := _hall_c.z + FIRE_DZ - range_dist
 	var mover_z := _hall_c.z + FIRE_DZ - mover_dist - SWING_DEPTH
+	var floor_y: float = _hall_c.y + HDData.HALL_FLOOR_Y
 	for lane in 3:
-		var floor_y: float = _hall_c.y + HDData.HALL_FLOOR_Y
 		_make_target(_hall_c.x + LANE_DX[lane] + FIXED_DX, floor_y, fixed_z, lane, false)
 		_make_target(_hall_c.x + LANE_DX[lane] + SWING_DX, floor_y, mover_z, lane, true)
 		# 移动靶钢轨（平移视觉锚：亮钢低轨 + 两端橙警示帽，贴地 3cm）
@@ -98,6 +101,11 @@ func build(hall_center: Vector3) -> void:
 					floor_y + 0.045, mover_z)
 			add_child(cap)
 			_rails.append(cap)
+	# CQB 房内假人 ×3（房间几何由 hd_world 按 HDData.CQB_* 建；面朝西门口，
+	# 计分 = 距射击线实际米数，调靶距不动——见 set_range_dist 的 room 跳过）
+	for ci in CQB_DUMMIES.size():
+		var dp: Vector2 = CQB_DUMMIES[ci]
+		_make_target(_hall_c.x + dp.x, floor_y, _hall_c.z + dp.y, 6 + ci, false, true)
 	# 射击台控制平板（2026-11-01：中射位台面，近距按 F 开控制面板）
 	tablet_pos = Vector3(_hall_c.x + LANE_DX[1], _hall_c.y + HDData.HALL_FLOOR_Y + 1.03,
 			_hall_c.z + FIRE_DZ - 1.0)
@@ -109,7 +117,7 @@ func pad_near(p: Vector3) -> bool:
 	return Vector2(p.x - tablet_pos.x, p.z - tablet_pos.z).length() <= 1.8
 
 
-## 调固定靶距（三道统一 1~200m）：重摆固定假人 + 立起回满血（移动靶不动）
+## 调固定靶距（三道统一 1~200m）：重摆固定假人 + 立起回满血（移动靶/房内假人不动）
 func set_range_dist(d: float) -> bool:
 	var nd := clampf(d, DIST_MIN, DIST_MAX)
 	if is_equal_approx(nd, range_dist):
@@ -117,7 +125,7 @@ func set_range_dist(d: float) -> bool:
 	range_dist = nd
 	var z_t := _hall_c.z + FIRE_DZ - range_dist
 	for tg in _targets:
-		if not bool(tg["swing"]):
+		if not bool(tg["swing"]) and not bool(tg.get("room", false)):
 			(tg["root"] as Node3D).position.z = z_t
 			tg["dist"] = range_dist
 			_revive(tg)
@@ -365,10 +373,14 @@ func _ensure_mats() -> void:
 ## 单个假人（靶建模 2.0，2026-12-26 三角洲训练假人风）：亮钢底座盘 + 橙圈 +
 ## pivot（脚底）+ 双段腿/靴/骨盆/腰带/双段臂/肩球/白头壳护耳带 + 胸口甲板
 ## （颜色跟护甲级，见 _apply_armor_visual）+ 白圈红心计分锚。
-## 骨架高度照旧（命中盒 AABB 中心 0.85 半高 0.72 → 0.13..1.57，视觉件全填进）
-func _make_target(x: float, floor_y: float, z: float, lane: int, swing: bool) -> void:
+## 骨架高度照旧（命中盒 AABB 中心 0.85 半高 0.72 → 0.13..1.57，视觉件全填进）。
+## room=true = CQB 房内靶：root 转 -90° 面朝西门口，dist = 距射击线实际米数
+func _make_target(x: float, floor_y: float, z: float, lane: int, swing: bool,
+		room := false) -> void:
 	var root := Node3D.new()
 	root.position = Vector3(x, floor_y, z)
+	if room:
+		root.rotation.y = -PI * 0.5   # 本体前脸（局部 +Z）→ 世界 -X（门口方向）
 	add_child(root)
 	# pivot=脚底（倒靶绕脚后仰；移动靶 pivot.position.x 沿轨平移）
 	var piv := Node3D.new()
@@ -552,10 +564,12 @@ func _make_target(x: float, floor_y: float, z: float, lane: int, swing: bool) ->
 	heart.position = Vector3(0.0, 1.0, 0.112)
 	piv.add_child(heart)
 	_targets.append({"root": root, "pivot": piv, "lane": lane, "swing": swing,
-		"dist": (mover_dist if swing else range_dist),
+		"dist": (int(round(Vector2(x - _hall_c.x, z - _hall_c.z - FIRE_DZ).length()))
+			if room else (mover_dist if swing else range_dist)),
 		"ph": randf() * TAU, "r_per": 2.0, "r_t": 1.0,
 		"hp": dummy_hp_max, "armor": float(HDData.ARMOR_CLASSES[armor_lv]["dur"]),
-		"alive": true, "down_t": -1.0, "rise_t": -1.0, "vest_mat": vest_mat})
+		"alive": true, "down_t": -1.0, "rise_t": -1.0, "vest_mat": vest_mat,
+		"room": room})
 
 
 ## 全体假人甲板换色（平板调甲级时调）：颜色 = HDData.ARMOR_CLASSES[lv].color

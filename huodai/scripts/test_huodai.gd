@@ -1574,6 +1574,51 @@ func _run() -> void:
 		if (lb_v as Label3D).text == "G.T.I.":
 			vb_gti = true
 	check("背墙 G.T.I. 标语在位（转身即见的鲜艳主视觉）", vb_gti)
+	# CQB 室内近战房（2026-12-26 用户「后面专门还有一个小房间，里面也有几个小人」）：
+	# 房内 3 假人（room 标记、计分 = 距射击线实际米数）、调靶距不动、门口视线通
+	# 可命中、门外墙根被挡（门洞没开穿整面墙）、墙/楣/顶挂名件在位
+	var qb_c: Vector3 = HDData.HALL_CENTER
+	check("CQB 房内 3 假人（room 标记 + 实距计分）",
+		main.targets._targets.size() == 9 and bool(main.targets._targets[6]["room"])
+		and bool(main.targets._targets[7]["room"])
+		and int(main.targets._targets[6]["dist"]) == 11
+		and int(main.targets._targets[7]["dist"]) == 12
+		and int(main.targets._targets[8]["dist"]) == 9,
+		"n=%d d=%s/%s/%s" % [main.targets._targets.size(),
+			str(main.targets._targets[6]["dist"]), str(main.targets._targets[7]["dist"]),
+			str(main.targets._targets[8]["dist"])])
+	var qb_z6: float = (main.targets._targets[6]["root"] as Node3D).position.z
+	main.targets.set_range_dist(200.0)
+	main.targets.set_mover_dist(75.0)
+	check("调固定/移动靶距：房内假人原地不动", absf(
+		(main.targets._targets[6]["root"] as Node3D).position.z - qb_z6) < 0.01)
+	main.targets.set_range_dist(HDTargets.DIST_DEF)
+	main.targets.set_mover_dist(HDTargets.MOVER_PRESETS[0])
+	var qb_eye: Vector3 = Vector3(qb_c.x + HDData.CQB_X0 - 1.2,
+		qb_c.y + HDData.HALL_FLOOR_Y + 1.55, qb_c.z + HDData.CQB_DOOR_C)
+	var qb_tp: Vector3 = (main.targets._targets[6]["root"] as Node3D).position \
+			+ Vector3(0, 1.0, 0)
+	var qb_dir: Vector3 = qb_tp - qb_eye
+	check("门口 → 房内假人视线通（门洞/门楣对齐）",
+		main.world.wall_hit(qb_eye, qb_dir.normalized(), qb_dir.length())
+			>= qb_dir.length() - 0.5)
+	var qb_rc: Dictionary = main.targets.raycast(qb_eye, qb_dir.normalized(),
+			qb_dir.length() + 2.0)
+	check("房内假人可被命中（i=6）", str(qb_rc.get("type", "")) == "target"
+		and int(qb_rc.get("i", -1)) == 6, str(qb_rc))
+	var qb_from: Vector3 = Vector3(qb_eye.x, qb_eye.y,
+		qb_c.z + HDData.CQB_DOOR_C + HDData.CQB_DOOR_W * 0.5 + 0.6)
+	var qb_dir2: Vector3 = (main.targets._targets[7]["root"] as Node3D).position \
+			+ Vector3(0, 1.0, 0) - qb_from
+	check("门外墙根 → 房内假人被西墙挡（门洞没开穿整面墙）",
+		main.world.wall_hit(qb_from, qb_dir2.normalized(), qb_dir2.length())
+			< qb_dir2.length() - 0.5)
+	check("CQB 房墙/楣/顶挂名件在位（豁免合批）",
+		main.world.find_child("cqb_wall_n", true, false) != null
+		and main.world.find_child("cqb_wall_w1", true, false) != null
+		and main.world.find_child("cqb_wall_w2", true, false) != null
+		and main.world.find_child("cqb_roof", true, false) != null
+		and main.world.find_child("cqb_lintel", true, false) != null)
 	main.targets.set_range_dist(200.0)
 	check("靶距可调至 200m（假人随距重摆）", absf(float(main.targets._targets[2]["root"].position.z)
 			- (HDData.HALL_CENTER.z + HDTargets.FIRE_DZ - 200.0)) < 0.01)

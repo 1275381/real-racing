@@ -1368,6 +1368,9 @@ func _build_hall() -> void:
 	var mat_floor_blue := StandardMaterial3D.new()
 	mat_floor_blue.albedo_color = Color(0.3, 0.55, 0.85)
 	mat_floor_blue.roughness = 0.8
+	var mat_dark_pad := StandardMaterial3D.new()
+	mat_dark_pad.albedo_color = Color(0.2, 0.21, 0.23)   # CQB 房深色胶垫地坪
+	mat_dark_pad.roughness = 0.9
 	var mat_glow_teal := StandardMaterial3D.new()
 	mat_glow_teal.albedo_color = Color(0.08, 0.26, 0.24)
 	mat_glow_teal.emission_enabled = true
@@ -1620,8 +1623,70 @@ func _build_hall() -> void:
 	add_child(sign)
 	sign.set_meta("keep_map", true)
 
+	# ---- CQB 室内近战房（后区东侧，2026-12-26 用户「后面专门还有一个小房间，
+	#      里面也有几个小人」）：矩形/门洞见 HDData.CQB_*——三面墙 + 门楣 +
+	#      平顶 + 深色地垫 + 室内暖灯，房内 3 个假人在 hd_targets.CQB_DUMMIES。
+	#      墙/楣/顶登记障碍（人与子弹都挡，门口视线通）；门洞净宽 2m 可走进 ----
+	var qx0: float = cx + HDData.CQB_X0
+	var qx1: float = cx + HDData.CQB_X1
+	var qz0: float = cz + HDData.CQB_Z0
+	var qz1: float = cz + HDData.CQB_Z1
+	var qwt := 0.15
+	var qh := HALL_H
+	var qd_a: float = cz + HDData.CQB_DOOR_C - HDData.CQB_DOOR_W * 0.5
+	var qd_b: float = cz + HDData.CQB_DOOR_C + HDData.CQB_DOOR_W * 0.5
+	var qtop: float = HALL_FLOOR_Y + qh
+	_hall_box((qx0 + qx1) * 0.5, HALL_FLOOR_Y + qh * 0.5, qz0 - qwt * 0.5,
+			qx1 - qx0 + qwt * 2.0, qh, qwt, mat_upper_p, "cqb_wall_n")
+	_add_obstacle((qx0 + qx1) * 0.5, qz0 - qwt * 0.5, (qx1 - qx0 + qwt * 2.0) * 0.5,
+			qwt * 0.5, qtop, HALL_FLOOR_Y - 0.3, true)
+	_hall_box((qx0 + qx1) * 0.5, HALL_FLOOR_Y + qh * 0.5, qz1 + qwt * 0.5,
+			qx1 - qx0 + qwt * 2.0, qh, qwt, mat_upper_p, "cqb_wall_s")
+	_add_obstacle((qx0 + qx1) * 0.5, qz1 + qwt * 0.5, (qx1 - qx0 + qwt * 2.0) * 0.5,
+			qwt * 0.5, qtop, HALL_FLOOR_Y - 0.3, true)
+	_hall_box(qx0 - qwt * 0.5, HALL_FLOOR_Y + qh * 0.5, (qz0 - qwt + qd_a) * 0.5,
+			qwt, qh, qd_a - qz0 + qwt, mat_upper_p, "cqb_wall_w1")
+	_add_obstacle(qx0 - qwt * 0.5, (qz0 - qwt + qd_a) * 0.5, qwt * 0.5,
+			(qd_a - qz0 + qwt) * 0.5, qtop, HALL_FLOOR_Y - 0.3, true)
+	_hall_box(qx0 - qwt * 0.5, HALL_FLOOR_Y + qh * 0.5, (qd_b + qz1 + qwt) * 0.5,
+			qwt, qh, qz1 + qwt - qd_b, mat_upper_p, "cqb_wall_w2")
+	_add_obstacle(qx0 - qwt * 0.5, (qd_b + qz1 + qwt) * 0.5, qwt * 0.5,
+			(qz1 + qwt - qd_b) * 0.5, qtop, HALL_FLOOR_Y - 0.3, true)
+	_hall_box(qx0 - qwt * 0.5, HALL_FLOOR_Y + qh - 0.5, cz + HDData.CQB_DOOR_C,
+			qwt, 1.0, HDData.CQB_DOOR_W, mat_steel, "cqb_lintel")
+	_add_obstacle(qx0 - qwt * 0.5, cz + HDData.CQB_DOOR_C, qwt * 0.5,
+			HDData.CQB_DOOR_W * 0.5, qtop, HALL_FLOOR_Y + qh - 1.0, true)
+	_hall_box((qx0 + qx1) * 0.5, HALL_FLOOR_Y + qh - 0.12, (qz0 + qz1) * 0.5,
+			qx1 - qx0 + qwt * 2.0, 0.24, qz1 - qz0 + qwt * 2.0, mat_concrete,
+			"cqb_roof")
+	_add_obstacle((qx0 + qx1) * 0.5, (qz0 + qz1) * 0.5, (qx1 - qx0 + qwt * 2.0) * 0.5,
+			(qz1 - qz0 + qwt * 2.0) * 0.5, qtop + 0.12, qtop - 0.12, true)
+	# 深色胶垫地坪 + 室内暖光 + 门口蓝底白字招牌（面朝射击线）
+	_hall_box((qx0 + qx1) * 0.5, HALL_FLOOR_Y + 0.015, (qz0 + qz1) * 0.5,
+			qx1 - qx0 - 0.2, 0.02, qz1 - qz0 - 0.2, mat_dark_pad)
+	var qlight := OmniLight3D.new()
+	qlight.light_color = Color(1.0, 0.95, 0.86)
+	qlight.light_energy = 1.1
+	qlight.omni_range = 11.0
+	qlight.position = Vector3((qx0 + qx1) * 0.5, HALL_FLOOR_Y + qh - 0.9,
+			(qz0 + qz1) * 0.5)
+	add_child(qlight)
+	qlight.set_meta("keep_map", true)
+	_hall_box(qx0 - qwt - 0.04, HALL_FLOOR_Y + 3.3, cz + HDData.CQB_DOOR_C,
+			0.04, 0.5, 2.2, mat_blue_p, "cqb_sign_board")
+	var qsign := Label3D.new()
+	qsign.text = "CQB 训练房"
+	qsign.font_size = 88
+	qsign.pixel_size = 0.004   # 字高 0.35m × 6 字 ≈ 2.2m，与 2.2m 蓝底板同宽
+	qsign.modulate = Color(0.96, 0.96, 0.94)
+	qsign.rotation.y = -PI * 0.5
+	qsign.position = Vector3(qx0 - qwt - 0.09, HALL_FLOOR_Y + 3.3,
+			cz + HDData.CQB_DOOR_C)
+	add_child(qsign)
+	qsign.set_meta("keep_map", true)
+
 	# ---- 道具点缀：缆线卷 ×2 + 弹药箱堆 + 监控摄像头 ×2 ----
-	for dz2 in [5.0, 2.4]:
+	for dz2 in [3.2, 0.8]:
 		var drum := MeshInstance3D.new()
 		var drum_m := TorusMesh.new()
 		drum_m.inner_radius = 0.3
@@ -1629,7 +1694,7 @@ func _build_hall() -> void:
 		drum_m.material = mat_cable
 		drum.mesh = drum_m
 		drum.rotation.x = PI * 0.5
-		drum.position = Vector3(cx + 10.5, HALL_FLOOR_Y + 0.58, cz + dz2)
+		drum.position = Vector3(cx - 10.5, HALL_FLOOR_Y + 0.58, cz + dz2)
 		add_child(drum)
 		drum.set_meta("keep_map", true)
 	for bp in [Vector3(-10.0, 0.25, 5.5), Vector3(-9.2, 0.25, 5.2),

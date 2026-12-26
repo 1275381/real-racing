@@ -503,6 +503,15 @@ const MAP_HALF := 170.0
 const DANGER_R := 80.0
 const HALL_FLOOR_Y := -6.94             # 地下馆地坪（hd_world.HALL_FLOOR_Y 同源——hd_targets 假人落地用）
 const HALL_CENTER := Vector3(600.0, 0.0, 600.0)   # 地下靶馆馆心（2026-10-31 用户定案「独立空间，不与任何地图连在一起」：馆体埋深 -6.94 挪出 ±170 图界与 300 大地之外，地表入口房/坡道/连廊全拆，进出只走大厅传送）
+## CQB 室内近战房（2026-12-26 用户「后面专门还有一个小房间，里面也有几个小人」）：
+## 靶馆 +Z 后区东侧（相对馆心：x 7.6..12.4 / z 1.6..13.4，西墙居中门洞 2m 朝
+## 射击线）——hd_world 按此建墙/顶/灯，hd_targets 在房内放 3 个面朝门口的假人
+const CQB_X0 := 7.6
+const CQB_X1 := 12.4
+const CQB_Z0 := 1.6
+const CQB_Z1 := 13.4
+const CQB_DOOR_C := 6.0    # 门洞中心 z（相对馆心）
+const CQB_DOOR_W := 2.0    # 门洞宽
 const EXTRACT_POS := Vector3(128.0, 0.0, 24.0)    # 主撤离点
 const DAM_EXTRACT_POS := Vector3(93.0, 0.0, -94.0)   # 第二撤离点（大坝撤离广场，与主撤离直线 122m）
 const EXTRACT_R := 3.0                            # 撤离判定半径
