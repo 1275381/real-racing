@@ -1351,6 +1351,33 @@ func _build_hall() -> void:
 	lamp_mat.emission_enabled = true
 	lamp_mat.emission = Color(0.98, 0.95, 0.85)
 	lamp_mat.emission_energy_multiplier = 2.0
+	# 三角洲新靶场涂装族（2026-12-26 用户「内部要鲜艳」）：G.T.I. 招牌配色
+	# 橙 + 蓝 + 白，灯箱/光带用发光材质
+	var mat_orange_p := StandardMaterial3D.new()
+	mat_orange_p.albedo_color = Color(0.93, 0.36, 0.09)
+	mat_orange_p.roughness = 0.5
+	var mat_blue_p := StandardMaterial3D.new()
+	mat_blue_p.albedo_color = Color(0.16, 0.40, 0.75)
+	mat_blue_p.roughness = 0.55
+	var mat_white_p := StandardMaterial3D.new()
+	mat_white_p.albedo_color = Color(0.92, 0.92, 0.9)
+	mat_white_p.roughness = 0.7
+	var mat_upper_p := StandardMaterial3D.new()
+	mat_upper_p.albedo_color = Color(0.82, 0.82, 0.80)   # 上半墙暖白（亮馆主调）
+	mat_upper_p.roughness = 0.85
+	var mat_floor_blue := StandardMaterial3D.new()
+	mat_floor_blue.albedo_color = Color(0.3, 0.55, 0.85)
+	mat_floor_blue.roughness = 0.8
+	var mat_glow_teal := StandardMaterial3D.new()
+	mat_glow_teal.albedo_color = Color(0.08, 0.26, 0.24)
+	mat_glow_teal.emission_enabled = true
+	mat_glow_teal.emission = Color(0.3, 0.9, 0.8)
+	mat_glow_teal.emission_energy_multiplier = 1.1
+	var mat_glow_orange := StandardMaterial3D.new()
+	mat_glow_orange.albedo_color = Color(0.5, 0.2, 0.04)
+	mat_glow_orange.emission_enabled = true
+	mat_glow_orange.emission = Color(1.0, 0.45, 0.1)
+	mat_glow_orange.emission_energy_multiplier = 1.3
 
 	# ---- 地坪 / 吊顶 / 四面墙（225 全长；-Z 尽端墙 + 沙堆挡弹坡）----
 	var z_mid := cz + (HALL_FRONT - HALL_BACK) * 0.5
@@ -1376,8 +1403,13 @@ func _build_hall() -> void:
 		_add_obstacle(wx, z_mid, HALL_WALL_T * 0.5, z_len * 0.5,
 				HALL_FLOOR_Y + HALL_H, HALL_FLOOR_Y - 0.3, true)
 		var pz0 := cz + 8.0
+		var pi_n := 0
 		while pz0 > cz - HALL_BACK + 6.0:
-			_hall_box(wx, HALL_FLOOR_Y + HALL_H * 0.5, pz0, 0.6, HALL_H, 0.6, mat_steel)
+			# 立柱蓝橙交替 + 白顶帽（涂装节奏；柱体仍在墙带内，无新增障碍）
+			_hall_box(wx, HALL_FLOOR_Y + HALL_H * 0.5, pz0, 0.62, HALL_H, 0.62,
+					mat_blue_p if pi_n % 2 == 0 else mat_orange_p)
+			_hall_box(wx, HALL_FLOOR_Y + HALL_H - 0.45, pz0, 0.68, 0.5, 0.68, mat_white_p)
+			pi_n += 1
 			pz0 -= 14.0
 
 	# ---- 尽端沙堆挡弹坡（参考图土黄挡土坡：沙带 + 斜坡板）----
@@ -1420,20 +1452,23 @@ func _build_hall() -> void:
 	for dx in [-3.0, 3.0]:
 		var px: float = cx + dx
 		_hall_box(px, HALL_FLOOR_Y + 1.25, cz + HALL_FIRE_DZ, 0.05, 1.9, 5.7, mat_glass)
-		_hall_box(px, HALL_FLOOR_Y + 2.22, cz + HALL_FIRE_DZ, 0.12, 0.14, 6.0, mat_steel)
+		_hall_box(px, HALL_FLOOR_Y + 2.22, cz + HALL_FIRE_DZ, 0.12, 0.14, 6.0, mat_orange_p)
 		_hall_box(px, HALL_FLOOR_Y + 0.3, cz + HALL_FIRE_DZ, 0.5, 0.6, 6.0, mat_steel)
+		_hall_box(px, HALL_FLOOR_Y + 0.625, cz + HALL_FIRE_DZ, 0.2, 0.05, 5.7,
+				mat_glow_teal,   # 分道青绿光带（S12 电子屏同色，夜/雾里也读得出道位）
+				"lane_glow_l" if dx < 0.0 else "lane_glow_r")
 		for pz in [cz + HALL_FIRE_DZ - 3.0, cz + HALL_FIRE_DZ + 3.0]:
 			_hall_box(px, HALL_FLOOR_Y + 1.1, pz, 0.14, 2.2, 0.14, mat_steel)
 		_add_obstacle(px, cz + HALL_FIRE_DZ, 0.12, 3.0, HALL_FLOOR_Y + 2.2,
 				HALL_FLOOR_Y - 0.1, true)
 
-	# ---- 射击台 ×3（青绿台面 0.95m 高，眼高弹道从上方过；随道距 ±6 摆）----
+	# ---- 射击台 ×3（青绿台面 0.95m 高，眼高弹道从上方过；橙架腿；随道距 ±6 摆）----
 	for lx in [-6.0, 0.0, 6.0]:
 		var bx: float = cx + lx
 		_hall_box(bx, HALL_FLOOR_Y + 0.91, cz + HALL_FIRE_DZ - 1.0, 0.9, 0.08, 0.7, mat_bench)
 		for lz2 in [-0.25, 0.25]:
 			_hall_box(bx, HALL_FLOOR_Y + 0.44, cz + HALL_FIRE_DZ - 1.0 + lz2,
-					0.08, 0.88, 0.08, mat_steel)
+					0.08, 0.88, 0.08, mat_orange_p)
 		_add_obstacle(bx, cz + HALL_FIRE_DZ - 1.0, 0.45, 0.35,
 				HALL_FLOOR_Y + 0.95, HALL_FLOOR_Y - 0.1, true)
 
@@ -1474,6 +1509,75 @@ func _build_hall() -> void:
 		dm.position = Vector3(cx - 9.5, HALL_FLOOR_Y + 0.035, mz + 0.9)
 		add_child(dm)
 		dm.set_meta("keep_map", true)
+
+	# ---- 内墙涂装（三角洲训练馆配色，鲜艳主调）：橙墙裙 1.1m + 蓝腰带 +
+	#      白顶带（两侧墙全长；前后墙同裙带）；尽端墙蓝底挡弹背板（沙堆上方）。
+	#      贴墙 7cm 薄板纯视觉，不登记障碍（墙体本身已是障碍）----
+	for side in [-1.0, 1.0]:
+		var px2: float = cx + side * (HALL_HX - HALL_WALL_T - 0.035)
+		_hall_box(px2, HALL_FLOOR_Y + 0.55, z_mid, 0.07, 1.1, z_len - 1.0, mat_orange_p,
+				"paint_skirt_l" if side < 0.0 else "paint_skirt_r")
+		_hall_box(px2, HALL_FLOOR_Y + 1.22, z_mid, 0.07, 0.24, z_len - 1.0, mat_blue_p)
+		# 上半墙暖白大板（1.34..4.30，浅 2cm 贴墙——与裙/带不同面无 z-fight；
+		# 立柱前脸 12.44 比板面 12.445 凸 5mm 同样无共面）
+		_hall_box(px2, HALL_FLOOR_Y + 2.82, z_mid, 0.07, 2.96, z_len - 1.0, mat_upper_p)
+	for wz2 in [cz - HALL_BACK + HALL_WALL_T + 0.035, cz + HALL_FRONT - HALL_WALL_T - 0.035]:
+		_hall_box(cx, HALL_FLOOR_Y + 0.55, wz2, HALL_HX * 2.0 - 1.2, 1.1, 0.07, mat_orange_p)
+		_hall_box(cx, HALL_FLOOR_Y + 1.22, wz2, HALL_HX * 2.0 - 1.2, 0.24, 0.07, mat_blue_p)
+		_hall_box(cx, HALL_FLOOR_Y + 2.82, wz2, HALL_HX * 2.0 - 1.2, 2.96, 0.07, mat_upper_p)
+	_hall_box(cx, HALL_FLOOR_Y + 3.0, cz - HALL_BACK + HALL_WALL_T + 0.035,
+			HALL_HX * 2.0 - 1.2, 2.4, 0.07, mat_blue_p)   # 尽端挡弹背板（200m 处也有颜色锚）
+	# ---- 背墙标语（射击线后 +Z 墙，转身即见）：白底板 + 橙 G.T.I. + 蓝底白字
+	#      「射击训练场」（S12 靶场电子屏同款青绿在分道光带）----
+	var bwall_z: float = cz + HALL_FRONT - HALL_WALL_T - 0.06
+	_hall_box(cx, HALL_FLOOR_Y + 2.5, bwall_z, HALL_HX * 2.0 - 2.4, 2.6, 0.1, mat_white_p)
+	var gti := Label3D.new()
+	gti.text = "G.T.I."
+	gti.font_size = 560
+	gti.pixel_size = 0.01
+	gti.modulate = Color(0.95, 0.42, 0.08)
+	gti.outline_size = 20
+	gti.rotation.y = PI
+	gti.position = Vector3(cx, HALL_FLOOR_Y + 2.75, bwall_z - 0.12)
+	add_child(gti)
+	gti.set_meta("keep_map", true)
+	var gti_sub := Label3D.new()
+	gti_sub.text = "射击训练场 · FIRE TRAINING RANGE"
+	gti_sub.font_size = 90
+	gti_sub.pixel_size = 0.008
+	gti_sub.modulate = Color(0.95, 0.95, 0.93)
+	gti_sub.outline_size = 6
+	gti_sub.rotation.y = PI
+	gti_sub.position = Vector3(cx, HALL_FLOOR_Y + 1.72, bwall_z - 0.12)
+	add_child(gti_sub)
+	gti_sub.set_meta("keep_map", true)
+	_hall_box(cx, HALL_FLOOR_Y + 1.72, bwall_z - 0.05, 6.4, 0.55, 0.04, mat_blue_p)
+	# ---- 射道灯箱编号 ×3（射击线上方吊装：橙发光箱 + 白字，面朝 -Z 射手）----
+	for li in 3:
+		var lx3: float = cx + float(li) * 6.0 - 6.0
+		_hall_box(lx3, HALL_FLOOR_Y + 4.55, cz + HALL_FIRE_DZ, 0.05, 0.9, 0.05, mat_steel)
+		var lbox := MeshInstance3D.new()
+		var lbm2 := BoxMesh.new()
+		lbm2.size = Vector3(0.55, 0.55, 0.1)
+		lbm2.material = mat_glow_orange
+		lbox.mesh = lbm2
+		lbox.name = "pad_lightbox_%d" % (li + 1)
+		lbox.set_meta("no_batch", true)   # 回归寻址件：不进静态合批
+		lbox.position = Vector3(lx3, HALL_FLOOR_Y + 3.75, cz + HALL_FIRE_DZ)
+		add_child(lbox)
+		lbox.set_meta("keep_map", true)
+		var lb_no := Label3D.new()
+		lb_no.text = str(li + 1)
+		lb_no.font_size = 210
+		lb_no.pixel_size = 0.004
+		lb_no.modulate = Color(0.99, 0.97, 0.93)
+		lb_no.rotation.y = PI
+		lb_no.position = Vector3(lx3, HALL_FLOOR_Y + 3.75, cz + HALL_FIRE_DZ - 0.056)
+		add_child(lb_no)
+		lb_no.set_meta("keep_map", true)
+	# ---- 地面待射区（射击线身后浅蓝带，与黄黑警示条/黄纵线分层）----
+	_hall_box(cx, HALL_FLOOR_Y + 0.015, cz + HALL_FIRE_DZ + 3.4,
+			HALL_HX * 2.0 - 1.6, 0.02, 1.6, mat_floor_blue)
 
 	# ---- 墙面点缀（参考图）：西墙涂鸦「A」红圈 + 东墙橙光龛/红牌 ----
 	var graff := Label3D.new()
@@ -1545,15 +1649,20 @@ func _build_hall() -> void:
 
 
 ## 靶馆构件盒体（纯视觉，不登记 obstacles——由调用方按需登记）；馆体
-## 两图同坐标共享（keep_map：set_map 换图保留）
+## 两图同坐标共享（keep_map：set_map 换图保留）。nm 非空 = 挂名字并豁免静态
+## 合批（回归按名找涂装件读材质/发光态——不豁免会被 BATCH 合并后连名带节点
+## 一起释放，2026-12-26 实锤：灯箱/墙裙节点消失、断言全空）
 func _hall_box(x: float, y: float, z: float, w: float, h: float, d: float,
-		mat: StandardMaterial3D) -> void:
+		mat: StandardMaterial3D, nm := "") -> void:
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = Vector3(w, h, d)
 	bm.material = mat
 	mi.mesh = bm
 	mi.position = Vector3(x, y, z)
+	if nm != "":
+		mi.name = nm
+		mi.set_meta("no_batch", true)
 	add_child(mi)
 	mi.set_meta("keep_map", true)
 

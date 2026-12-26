@@ -57,6 +57,9 @@ var _m_post: StandardMaterial3D
 var _m_board: StandardMaterial3D
 var _m_ring: StandardMaterial3D
 var _m_heart: StandardMaterial3D
+var _m_head: StandardMaterial3D      # 白色头壳（三角洲训练假人）
+var _m_accent: StandardMaterial3D    # 三角洲蓝点缀（护耳带/肩标/靴帮）
+var _m_steel_lt: StandardMaterial3D  # 亮钢（底座盘/滑轨——旧深灰钢提亮）
 
 
 func build(hall_center: Vector3) -> void:
@@ -75,16 +78,26 @@ func build(hall_center: Vector3) -> void:
 		var floor_y: float = _hall_c.y + HDData.HALL_FLOOR_Y
 		_make_target(_hall_c.x + LANE_DX[lane] + FIXED_DX, floor_y, fixed_z, lane, false)
 		_make_target(_hall_c.x + LANE_DX[lane] + SWING_DX, floor_y, mover_z, lane, true)
-		# 移动靶钢轨（平移视觉锚：长 2.8m 低轨，贴地 3cm）
+		# 移动靶钢轨（平移视觉锚：亮钢低轨 + 两端橙警示帽，贴地 3cm）
 		var rail := MeshInstance3D.new()
 		var rm2 := BoxMesh.new()
 		rm2.size = Vector3(SWING_AMP * 2.0 + 0.9, 0.06, 0.12)
-		rm2.material = _m_post
+		rm2.material = _m_steel_lt
 		rail.mesh = rm2
 		rail.position = Vector3(_hall_c.x + LANE_DX[lane] + SWING_DX,
 				floor_y + 0.03, mover_z)
 		add_child(rail)
 		_rails.append(rail)
+		for ex2 in [-1.0, 1.0]:
+			var cap := MeshInstance3D.new()
+			var cm3 := BoxMesh.new()
+			cm3.size = Vector3(0.12, 0.09, 0.15)
+			cm3.material = _m_board
+			cap.mesh = cm3
+			cap.position = Vector3(rail.position.x + ex2 * (SWING_AMP + 0.45),
+					floor_y + 0.045, mover_z)
+			add_child(cap)
+			_rails.append(cap)
 	# 射击台控制平板（2026-11-01：中射位台面，近距按 F 开控制面板）
 	tablet_pos = Vector3(_hall_c.x + LANE_DX[1], _hall_c.y + HDData.HALL_FLOOR_Y + 1.03,
 			_hall_c.z + FIRE_DZ - 1.0)
@@ -134,11 +147,12 @@ func cycle_swing_mode() -> void:
 	swing_mode = (swing_mode + 1) % SWING_MODE_NAMES.size()
 
 
-## 调假人护甲（1~6 级，平板按钮）：全体立起回满（新甲新假人）
+## 调假人护甲（1~6 级，平板按钮）：全体立起回满（新甲新假人）+ 甲板换色
 func set_armor_lv(lv: int) -> void:
 	armor_lv = clampi(lv, 1, 6)
 	for tg in _targets:
 		_revive(tg)
+	_apply_armor_visual()
 
 
 ## 调假人血量上限（100~800，平板滑条）：全体立起回满
@@ -325,18 +339,33 @@ func _ensure_mats() -> void:
 	_m_post.albedo_color = Color(0.29, 0.29, 0.27)   # 钢杆
 	_m_post.roughness = 0.7
 	_m_post.metallic = 0.3
+	# 靶建模 2.0（2026-12-26 用户「仿三角洲新靶场，内部要鲜艳」）：做旧米黄换
+	# 三角洲训练橙——靶场主视觉，白圈/红心计分锚不变
 	_m_board = StandardMaterial3D.new()
-	_m_board.albedo_color = Color(0.85, 0.79, 0.64)  # 做旧米黄靶纸
-	_m_board.roughness = 0.85
+	_m_board.albedo_color = Color(0.93, 0.38, 0.10)  # 训练橙
+	_m_board.roughness = 0.55
 	_m_ring = StandardMaterial3D.new()
 	_m_ring.albedo_color = Color(0.95, 0.94, 0.9)    # 白圈
 	_m_ring.roughness = 0.6
 	_m_heart = StandardMaterial3D.new()
-	_m_heart.albedo_color = Color(0.76, 0.23, 0.18)  # 红心
+	_m_heart.albedo_color = Color(0.82, 0.16, 0.12)  # 红心（橙底上提饱和）
 	_m_heart.roughness = 0.6
+	_m_head = StandardMaterial3D.new()
+	_m_head.albedo_color = Color(0.9, 0.9, 0.88)     # 白头壳
+	_m_head.roughness = 0.5
+	_m_accent = StandardMaterial3D.new()
+	_m_accent.albedo_color = Color(0.22, 0.48, 0.85) # 三角洲蓝
+	_m_accent.roughness = 0.5
+	_m_steel_lt = StandardMaterial3D.new()
+	_m_steel_lt.albedo_color = Color(0.60, 0.63, 0.67)
+	_m_steel_lt.roughness = 0.45
+	_m_steel_lt.metallic = 0.55
 
 
-## 单个假人：底座 + pivot（脚底）+ 全身件（同 2026-10-31 人形建模）
+## 单个假人（靶建模 2.0，2026-12-26 三角洲训练假人风）：亮钢底座盘 + 橙圈 +
+## pivot（脚底）+ 双段腿/靴/骨盆/腰带/双段臂/肩球/白头壳护耳带 + 胸口甲板
+## （颜色跟护甲级，见 _apply_armor_visual）+ 白圈红心计分锚。
+## 骨架高度照旧（命中盒 AABB 中心 0.85 半高 0.72 → 0.13..1.57，视觉件全填进）
 func _make_target(x: float, floor_y: float, z: float, lane: int, swing: bool) -> void:
 	var root := Node3D.new()
 	root.position = Vector3(x, floor_y, z)
@@ -345,28 +374,50 @@ func _make_target(x: float, floor_y: float, z: float, lane: int, swing: bool) ->
 	var piv := Node3D.new()
 	piv.position = Vector3(0.0, 0.05, 0.0)
 	root.add_child(piv)
-	# 底座圆盘挂在 pivot 下（随假人左右平移=滑车观感；倒靶时随整体绕脚翻）
+	# 底座：亮钢圆盘 + 橙圈描边（挂 pivot 下=随假人平移/倒靶随整体绕脚翻）
 	var base := MeshInstance3D.new()
 	var bm0 := CylinderMesh.new()
 	bm0.top_radius = 0.2
 	bm0.bottom_radius = 0.24
 	bm0.height = 0.05
-	bm0.material = _m_post
+	bm0.material = _m_steel_lt
 	base.mesh = bm0
 	base.position = Vector3(0.0, -0.025, 0.0)
 	piv.add_child(base)
-	var m_body: StandardMaterial3D = _m_board   # 假人本体：做旧米黄
-	var m_joint: StandardMaterial3D = _m_post    # 关节/腿：深灰
-	# 双腿（0.04→0.62）
+	var brim := MeshInstance3D.new()
+	var brm := TorusMesh.new()
+	brm.inner_radius = 0.19
+	brm.outer_radius = 0.235
+	brm.material = _m_board
+	brim.mesh = brm
+	brim.position = Vector3(0.0, 0.005, 0.0)
+	piv.add_child(brim)
+	var m_body: StandardMaterial3D = _m_board     # 本体：训练橙
+	var m_joint: StandardMaterial3D = _m_post     # 裤装/颈：深灰
+	# 双腿（双段：小腿 + 大腿，脚口橙靴——0.01..0.62）
 	for lx in [-0.065, 0.065]:
-		var leg := MeshInstance3D.new()
-		var lm := BoxMesh.new()
-		lm.size = Vector3(0.09, 0.58, 0.1)
-		lm.material = m_joint
-		leg.mesh = lm
-		leg.position = Vector3(lx, 0.33, 0.0)
-		piv.add_child(leg)
-	# 骨盆（0.62→0.76）
+		var shin := MeshInstance3D.new()
+		var sm1 := BoxMesh.new()
+		sm1.size = Vector3(0.075, 0.26, 0.09)
+		sm1.material = m_joint
+		shin.mesh = sm1
+		shin.position = Vector3(lx, 0.21, 0.0)
+		piv.add_child(shin)
+		var thigh := MeshInstance3D.new()
+		var tm3 := BoxMesh.new()
+		tm3.size = Vector3(0.10, 0.28, 0.115)
+		tm3.material = m_joint
+		thigh.mesh = tm3
+		thigh.position = Vector3(lx, 0.48, 0.0)
+		piv.add_child(thigh)
+		var boot := MeshInstance3D.new()
+		var bm3 := BoxMesh.new()
+		bm3.size = Vector3(0.095, 0.08, 0.16)
+		bm3.material = _m_accent
+		boot.mesh = bm3
+		boot.position = Vector3(lx, 0.05, 0.02)
+		piv.add_child(boot)
+	# 骨盆（0.62..0.76）+ 白腰带
 	var pelvis := MeshInstance3D.new()
 	var pm2 := BoxMesh.new()
 	pm2.size = Vector3(0.3, 0.14, 0.16)
@@ -374,7 +425,14 @@ func _make_target(x: float, floor_y: float, z: float, lane: int, swing: bool) ->
 	pelvis.mesh = pm2
 	pelvis.position = Vector3(0.0, 0.69, 0.0)
 	piv.add_child(pelvis)
-	# 躯干（0.76→1.28，上宽下窄两段拼）
+	var belt := MeshInstance3D.new()
+	var bm4 := BoxMesh.new()
+	bm4.size = Vector3(0.315, 0.035, 0.17)
+	bm4.material = _m_ring
+	belt.mesh = bm4
+	belt.position = Vector3(0.0, 0.745, 0.0)
+	piv.add_child(belt)
+	# 躯干（0.76..1.28，上宽下窄两段拼）
 	var torso := MeshInstance3D.new()
 	var tm := BoxMesh.new()
 	tm.size = Vector3(0.34, 0.4, 0.15)
@@ -389,16 +447,52 @@ func _make_target(x: float, floor_y: float, z: float, lane: int, swing: bool) ->
 	chest.mesh = cm2
 	chest.position = Vector3(0.0, 1.22, 0.0)
 	piv.add_child(chest)
-	# 双臂垂放（肩块下挂）
+	# 胸口甲板背心（装甲可视化：颜色 = 当前护甲级色；每假人独立材质，
+	# set_armor_lv 时全体换色）
+	var vest := MeshInstance3D.new()
+	vest.name = "vest"   # 回归按名找（甲板颜色跟护甲级）
+	var vm3 := BoxMesh.new()
+	vm3.size = Vector3(0.36, 0.36, 0.03)
+	var vest_mat := StandardMaterial3D.new()
+	vest_mat.albedo_color = HDData.ARMOR_CLASSES[armor_lv]["color"]
+	vest_mat.roughness = 0.5
+	vm3.material = vest_mat
+	vest.mesh = vm3
+	vest.position = Vector3(0.0, 1.0, 0.072)
+	piv.add_child(vest)
+	# 双臂双段垂放（肩球 + 上臂 + 前臂 + 手球，0.62..1.26）
 	for ax in [-0.245, 0.245]:
-		var arm := MeshInstance3D.new()
-		var am := BoxMesh.new()
-		am.size = Vector3(0.07, 0.46, 0.08)
-		am.material = m_body
-		arm.mesh = am
-		arm.position = Vector3(ax, 0.95, 0.0)
-		piv.add_child(arm)
-	# 颈（1.28→1.38）
+		var shd := MeshInstance3D.new()
+		var shm := SphereMesh.new()
+		shm.radius = 0.055
+		shm.height = 0.11
+		shm.material = m_body
+		shd.mesh = shm
+		shd.position = Vector3(ax, 1.20, 0.0)
+		piv.add_child(shd)
+		var uparm := MeshInstance3D.new()
+		var um := BoxMesh.new()
+		um.size = Vector3(0.075, 0.24, 0.09)
+		um.material = m_body
+		uparm.mesh = um
+		uparm.position = Vector3(ax, 1.06, 0.0)
+		piv.add_child(uparm)
+		var fore := MeshInstance3D.new()
+		var fm2 := BoxMesh.new()
+		fm2.size = Vector3(0.065, 0.24, 0.08)
+		fm2.material = m_body
+		fore.mesh = fm2
+		fore.position = Vector3(ax, 0.80, 0.0)
+		piv.add_child(fore)
+		var hand := MeshInstance3D.new()
+		var hm3 := SphereMesh.new()
+		hm3.radius = 0.04
+		hm3.height = 0.08
+		hm3.material = _m_head
+		hand.mesh = hm3
+		hand.position = Vector3(ax, 0.66, 0.0)
+		piv.add_child(hand)
+	# 颈（1.28..1.38）
 	var neck := MeshInstance3D.new()
 	var nm := CylinderMesh.new()
 	nm.top_radius = 0.03
@@ -408,23 +502,44 @@ func _make_target(x: float, floor_y: float, z: float, lane: int, swing: bool) ->
 	neck.mesh = nm
 	neck.position = Vector3(0.0, 1.33, 0.0)
 	piv.add_child(neck)
-	# 头（球，中心 1.46）
+	# 头（白壳球，中心 1.46）+ 三角洲蓝护耳带（过顶环）+ 双耳罩
 	var head := MeshInstance3D.new()
 	var hm := SphereMesh.new()
 	hm.radius = 0.095
 	hm.height = 0.19
-	hm.material = m_body
+	hm.material = _m_head
 	head.mesh = hm
 	head.position = Vector3(0.0, 1.46, 0.0)
 	piv.add_child(head)
-	# 胸口靶环 + 红心（计分视觉锚，贴胸前 z+）
+	# 三角洲蓝护耳带（过顶环，YZ 平面=洞沿 X 轴穿耳）+ 双耳罩
+	var band := MeshInstance3D.new()
+	var bandm := TorusMesh.new()
+	bandm.inner_radius = 0.075
+	bandm.outer_radius = 0.098
+	bandm.material = _m_accent
+	band.mesh = bandm
+	band.rotation.z = PI * 0.5
+	band.position = Vector3(0.0, 1.46, 0.0)
+	piv.add_child(band)
+	for ex in [-0.092, 0.092]:
+		var cup := MeshInstance3D.new()
+		var cpm := CylinderMesh.new()
+		cpm.top_radius = 0.032
+		cpm.bottom_radius = 0.032
+		cpm.height = 0.02
+		cpm.material = _m_accent
+		cup.mesh = cpm
+		cup.rotation.z = PI * 0.5
+		cup.position = Vector3(ex, 1.46, 0.0)
+		piv.add_child(cup)
+	# 胸口靶环 + 红心（计分视觉锚，贴甲板前沿 z+；甲板前脸 0.087，环 0.10 起）
 	var ring := MeshInstance3D.new()
 	var rm := TorusMesh.new()
 	rm.inner_radius = 0.085
 	rm.outer_radius = 0.115
 	rm.material = _m_ring
 	ring.mesh = rm
-	ring.position = Vector3(0.0, 1.0, 0.085)
+	ring.position = Vector3(0.0, 1.0, 0.10)
 	piv.add_child(ring)
 	var heart := MeshInstance3D.new()
 	var dm := CylinderMesh.new()
@@ -434,13 +549,20 @@ func _make_target(x: float, floor_y: float, z: float, lane: int, swing: bool) ->
 	dm.material = _m_heart
 	heart.mesh = dm
 	heart.rotation.x = PI * 0.5
-	heart.position = Vector3(0.0, 1.0, 0.095)
+	heart.position = Vector3(0.0, 1.0, 0.112)
 	piv.add_child(heart)
 	_targets.append({"root": root, "pivot": piv, "lane": lane, "swing": swing,
 		"dist": (mover_dist if swing else range_dist),
 		"ph": randf() * TAU, "r_per": 2.0, "r_t": 1.0,
 		"hp": dummy_hp_max, "armor": float(HDData.ARMOR_CLASSES[armor_lv]["dur"]),
-		"alive": true, "down_t": -1.0, "rise_t": -1.0})
+		"alive": true, "down_t": -1.0, "rise_t": -1.0, "vest_mat": vest_mat})
+
+
+## 全体假人甲板换色（平板调甲级时调）：颜色 = HDData.ARMOR_CLASSES[lv].color
+func _apply_armor_visual() -> void:
+	for tg in _targets:
+		(tg["vest_mat"] as StandardMaterial3D).albedo_color \
+				= HDData.ARMOR_CLASSES[armor_lv]["color"]
 
 
 ## 射击台平板（视觉件）：深灰外壳 + 青绿发光屏，斜立面向 +Z 射手

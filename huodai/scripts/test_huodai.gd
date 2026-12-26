@@ -1543,6 +1543,37 @@ func _run() -> void:
 		main.targets.update(0.05)   # 7s 模拟：> 1.9+0.28+0.3 立起周期
 	check("倒靶 1.9s 后自动立起并回满血", bool(main.targets._targets[0]["alive"])
 			and absf(float(main.targets._targets[0]["hp"]) - 100.0) < 0.001)
+	# 靶建模 2.0 / 靶馆鲜艳化（2026-12-26 用户「仿三角洲新靶场，内部要鲜艳」）：
+	# 假人 = 训练橙 + 甲板背心（颜色跟护甲级）；馆内 = 橙墙裙 / 分道青绿光带 /
+	# 橙灯箱 / G.T.I. 背墙标语——按名找件，颜色锁表
+	var vb_board: StandardMaterial3D = main.targets._m_board
+	check("假人本体三角洲训练橙（鲜艳主调）", vb_board.albedo_color.r >= 0.85
+		and vb_board.albedo_color.g >= 0.25 and vb_board.albedo_color.g <= 0.5
+		and vb_board.albedo_color.b <= 0.25, str(vb_board.albedo_color))
+	var vb_tg: Dictionary = main.targets._targets[0]
+	var vb_vest: MeshInstance3D = (vb_tg["pivot"] as Node3D).find_child("vest", true, false)
+	check("甲板背心在位且颜色 = 当前甲级（1甲白）", vb_vest != null
+		and (vb_tg["vest_mat"] as StandardMaterial3D).albedo_color.is_equal_approx(
+			HDData.ARMOR_CLASSES[1]["color"]),
+		str((vb_tg["vest_mat"] as StandardMaterial3D).albedo_color))
+	main.targets.set_armor_lv(4)
+	check("平板调甲 → 甲板全体换色（4甲紫）",
+		(main.targets._targets[2]["vest_mat"] as StandardMaterial3D).albedo_color \
+			.is_equal_approx(HDData.ARMOR_CLASSES[4]["color"]))
+	main.targets.set_armor_lv(1)
+	var vb_skirt: MeshInstance3D = main.world.find_child("paint_skirt_l", true, false)
+	var vb_glow: MeshInstance3D = main.world.find_child("lane_glow_r", true, false)
+	var vb_box: MeshInstance3D = main.world.find_child("pad_lightbox_2", true, false)
+	check("馆内涂装：橙墙裙 / 分道青绿光带 / 橙灯箱在位且发光", vb_skirt != null
+		and vb_glow != null and vb_box != null
+		and (vb_skirt.mesh as BoxMesh).material.albedo_color.r > 0.8
+		and (vb_glow.mesh as BoxMesh).material.emission_enabled
+		and (vb_box.mesh as BoxMesh).material.emission_enabled)
+	var vb_gti := false
+	for lb_v in main.world.find_children("*", "Label3D", true, false):
+		if (lb_v as Label3D).text == "G.T.I.":
+			vb_gti = true
+	check("背墙 G.T.I. 标语在位（转身即见的鲜艳主视觉）", vb_gti)
 	main.targets.set_range_dist(200.0)
 	check("靶距可调至 200m（假人随距重摆）", absf(float(main.targets._targets[2]["root"].position.z)
 			- (HDData.HALL_CENTER.z + HDTargets.FIRE_DZ - 200.0)) < 0.01)
