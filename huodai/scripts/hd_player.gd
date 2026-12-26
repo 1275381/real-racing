@@ -274,7 +274,7 @@ func update(dt: float) -> void:
 	if _world != null:
 		_push_out_obstacles()
 		pos.y = _world.ground_height(pos.x, pos.z, pos.y)
-	# 图边界（HDData：340m 见方）。地图外独立空间（靶馆，e515451 迁 (600,600)）
+	# 图边界（HDData：340m 见方）。地图外独立空间（靶馆，e515451 迁图外、2026-12-26 定 (1100,1100)）
 	# 必须豁免：钳制曾把馆内出生的玩家每帧拽回地图角 (170,·,170)、相机跟飞
 	# ——靶馆室内景永远看不见（复验「幽灵活影+黑屏」的根因，诊断 diag 实证
 	# 出生第 0 帧即被拽走）。馆体是封闭空间（四墙=障碍推出），独立空间内
@@ -374,8 +374,11 @@ func _push_out_obstacles() -> void:
 		var rot: float = float(ob["rot"]) if ob.has("rot") else 0.0
 		var dx: float = pos.x - ox
 		var dz: float = pos.z - oz
-		if dx * dx + dz * dz > 40.0 * 40.0:
-			continue
+		# 旧 40m 中心距守卫已删（2026-12-26 用户「靶场角落卡出靶场」根因）：它按
+		# 障碍「中心」距离粗筛，是为小道具写的——靶馆四墙是 225m 长 slab，中心
+		# 远在馆心，玩家贴墙段中心距 >40m → 推出被跳过 → 直穿馆墙进虚空，地图
+		# 钳制再把人瞬移到 ±170 图角。obstacles_near 已按 hx/hz+NEAR_R(4m) 预筛，
+		# 这里无需再筛（士兵 _push_out 同口径：按 AABB 求穿出，无中心距守卫）
 		var ca: float = cos(rot)
 		var sa: float = sin(rot)
 		var lx: float = ca * dx + sa * dz
@@ -391,3 +394,6 @@ func _push_out_obstacles() -> void:
 		if d > 0.001:
 			pos.x += (ddx / d) * (PUSH_R - d) * ca - (ddz / d) * (PUSH_R - d) * sa
 			pos.z += (ddx / d) * (PUSH_R - d) * sa + (ddz / d) * (PUSH_R - d) * ca
+		# 中心陷入 AABB（d=0）不推：正常移动每帧 ≤0.19m 进不了 0.5m 推出带，
+		# 板内只可能是传送/探针落点；径向方向不可判（顶错面=直接出馆触发钳制），
+		# 保持原样（板内 in_hall 仍真，不触发地图钳制）

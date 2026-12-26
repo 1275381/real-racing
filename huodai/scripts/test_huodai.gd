@@ -1619,6 +1619,58 @@ func _run() -> void:
 		and main.world.find_child("cqb_wall_w2", true, false) != null
 		and main.world.find_child("cqb_roof", true, false) != null
 		and main.world.find_child("cqb_lintel", true, false) != null)
+	# 靶馆逃逸锁（2026-12-26 用户「靶场角落卡出靶场」）：_push_out_obstacles 旧
+	# 40m 中心距守卫对 225m 长的馆墙失效——离墙中心 40m 外的贴墙段整段不推，
+	# 穿墙进虚空后被地图钳制瞬移到 ±170 图角（= 大坝图角，从那儿还能望见馆体）。
+	# 锁：馆四墙中段/四角 + 房内外 + 缝隙，往墙里狂走 5 秒不出馆矩形
+	var esc_c: Vector3 = HDData.HALL_CENTER
+	var esc_fy: float = esc_c.y + HDData.HALL_FLOOR_Y
+	var esc_cases: Array = [
+		[Vector3(esc_c.x, esc_fy, esc_c.z - 209.0), PI],
+		[Vector3(esc_c.x + 8.0, esc_fy, esc_c.z - 209.0), PI],
+		[Vector3(esc_c.x + 8.0, esc_fy, esc_c.z - 100.0), PI],
+		[Vector3(esc_c.x - 12.0, esc_fy, esc_c.z - 150.0), -PI * 0.5],
+		[Vector3(esc_c.x + 12.0, esc_fy, esc_c.z - 150.0), PI * 0.5],
+		[Vector3(esc_c.x - 12.0, esc_fy, esc_c.z - 100.0), -PI * 0.5],
+		[Vector3(esc_c.x + 12.0, esc_fy, esc_c.z + 10.0), PI * 0.5],
+		[Vector3(esc_c.x - 12.0, esc_fy, esc_c.z + 14.0), -PI * 0.25],
+		[Vector3(esc_c.x + 12.0, esc_fy, esc_c.z + 14.0), PI * 0.25],
+		[Vector3(esc_c.x + 12.0, esc_fy, esc_c.z + 6.4), PI * 0.5],
+		[Vector3(esc_c.x + 8.6, esc_fy, esc_c.z + 2.2), PI],
+		[Vector3(esc_c.x + 11.4, esc_fy, esc_c.z + 12.8), 0.0],
+		[Vector3(esc_c.x + 8.3, esc_fy, esc_c.z + 13.9), PI * 0.5],
+		[Vector3(esc_c.x + 12.0, esc_fy, esc_c.z + 13.9), -PI * 0.5],
+	]
+	var esc_bad: Array = []
+	for esc0 in esc_cases:
+		var esc_case: Array = esc0
+		main.player.enter(esc_case[0])
+		main.player.yaw = esc_case[1]
+		for f in 300:
+			main.player.pos += Vector3(sin(main.player.yaw), 0,
+					cos(main.player.yaw)) * (12.0 / 60.0)
+			main.player.update(1.0 / 60.0)
+			if not main.world.in_hall(main.player.pos.x, main.player.pos.z):
+				esc_bad.append("%s@%d" % [str(esc_case[0]), f])
+				break
+	check("靶馆逃逸锁：14 个贴墙/夹角/缝隙场景狂走 5s 全不出馆", esc_bad.is_empty(),
+		str(esc_bad))
+	# 馆体 (1100,1100)：离地图最近点 > 相机 far 600——两图互不可见（大坝高处
+	# 望见馆体外貌的根因：旧位 (600,600) 离图角仅 ~470m，在远平面内）
+	var esc_far := INF
+	for esc_pt0 in [Vector2(-170, -170), Vector2(-170, 170),
+			Vector2(170, -170), Vector2(170, 170)]:
+		var esc_pt: Vector2 = esc_pt0
+		var esc_nx: float = clampf(esc_pt.x, esc_c.x - 13.0, esc_c.x + 13.0)
+		var esc_nz: float = clampf(esc_pt.y, esc_c.z - 210.0, esc_c.z + 15.0)
+		esc_far = minf(esc_far, Vector2(esc_nx - esc_pt.x, esc_nz - esc_pt.y).length())
+	check("馆体离地图四角最近点 > 相机 far 600（馆/图互不可见）", esc_far > 600.0,
+		"%.0fm" % esc_far)
+	# 逃逸走查把玩家留在墙根——送回射击线（下游 10d 匕首测试按射位摆兵）
+	main.player.enter(Vector3(esc_c.x, esc_fy, esc_c.z + 11.0))
+	main.player.yaw = PI
+	main.player.pitch = 0.0
+	main.player.update(0.016)
 	main.targets.set_range_dist(200.0)
 	check("靶距可调至 200m（假人随距重摆）", absf(float(main.targets._targets[2]["root"].position.z)
 			- (HDData.HALL_CENTER.z + HDTargets.FIRE_DZ - 200.0)) < 0.01)
