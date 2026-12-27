@@ -1876,15 +1876,19 @@ func _run() -> void:
 		main.guns.update(1.0 / 60.0)
 		check("按住左键连刺（1s ≥2 刀 = 伤 ≥120）", float(kn_hold["hp"]) <= 180.0,
 			"hp=%.0f" % float(kn_hold["hp"]))
-		var kn_ring: Node3D = main.guns.find_child("melee_reach_ring", true, false)
-		check("刺程环在位：刀装上可见、半径 = 刺程 3m、随玩家", kn_ring != null
-			and kn_ring.visible
-			and absf(((kn_ring.mesh as TorusMesh).outer_radius
-				+ (kn_ring.mesh as TorusMesh).inner_radius) * 0.5 - 3.0) < 0.01
-			and (kn_ring as Node3D).position.distance_to(main.player.pos) < 0.1)
+		# 准星「可刺」点亮（地面刺程环已按用户要求撤掉——只留准星这层指示）
+		main.guns.update(1.0 / 60.0)
+		check("准星可刺点亮：朝向刺程内假人 = 琥珀 + 地面环不存在（已撤）",
+			main.hud._center.melee_reach
+			and main.guns.find_child("melee_reach_ring", true, false) == null)
+		main.player.enter((kn_hold["root"] as Node3D).position + Vector3(6.0, 1.55, 0))
+		main.player.yaw = -PI * 0.5
+		main.player.update(0.016)
+		main.guns.update(1.0 / 60.0)
+		check("够不到时准星回灰（6m > 刺程 3m）", not main.hud._center.melee_reach)
 		main.guns._equip("primary")
 		main.guns.update(1.0 / 60.0)
-		check("切回枪械：刺程环隐藏", kn_ring != null and not kn_ring.visible)
+		check("切回枪械：可刺指示关闭", not main.hud._center.melee_reach)
 		main.targets.set_armor_lv(1)
 		main.targets.set_dummy_hp(100.0)
 		main.soldiers.reset_all()

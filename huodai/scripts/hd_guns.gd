@@ -982,37 +982,11 @@ func _cd_after_shot() -> float:
 ## 近战突刺（2026-11-01 战术匕首）：2.2m 短射线，命中士兵走 hit_enemy
 ## （main 按 6 级穿透、甲伤=伤害结算）、命中假人直扣（同参数）；刃风音 +
 ## 突刺前冲动画 + 小后坐；无弹药无曳光无火光
-## 刀刺程指示（2026-12-27 用户「够不到太远，又没有范围」）：地面刺程环 +
-## 准星点亮——环半径 = 刺程表值，随玩家走；准星朝向可刺目标（士兵/假人）
-## 时 HUD 点亮。环在 setup 懒建（刀装上才可见）
-var _reach_ring: MeshInstance3D
-
+## 刀刺程指示（2026-12-27）：准星「可刺」点亮——朝向刺程内可刺目标（士兵/
+## 假人）时准星转琥珀 + 准星下小字。地面刺程环已按用户要求撤掉（2026-12-27
+## 「把那个范围圈去掉」），只留准星这层不占视野的指示
 func _update_melee_reach() -> void:
 	var on := cur_id == "knife"
-	if _reach_ring == null and on:
-		var ring := MeshInstance3D.new()
-		var tm := TorusMesh.new()
-		var rr: float = float(_g.get("range", 3.0))
-		tm.inner_radius = rr - 0.025
-		tm.outer_radius = rr + 0.025
-		var rm := StandardMaterial3D.new()
-		rm.albedo_color = Color(1.0, 0.7, 0.36, 0.4)
-		rm.emission_enabled = true
-		rm.emission = Color(1.0, 0.7, 0.36)
-		rm.emission_energy_multiplier = 0.5
-		rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		tm.material = rm
-		ring.mesh = tm
-		ring.name = "melee_reach_ring"
-		ring.visible = false
-		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(ring)
-		_reach_ring = ring
-	if _reach_ring != null:
-		_reach_ring.visible = on
-		if on:
-			_reach_ring.position = player.pos + Vector3(0, 0.05, 0)
 	var in_reach := false
 	if on:
 		var h := raycast_all(player.cam.global_position,
