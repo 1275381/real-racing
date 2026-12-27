@@ -1948,6 +1948,58 @@ func _run() -> void:
 		main.player.update(1.0 / 60.0)
 	check("松 Z 起身：眼高回站姿", absf(main.player.eye_h() - 1.55) < 0.05
 		and not main.player.proning, "eye=%.2f" % main.player.eye_h())
+	# 翻滚（2026-12-27 用户「翻滚技能，长按P键使用」）：P 长按 ≥0.25s 触发、
+	# 朝移动方向 2.8m 位移、CD 4s、翻滚帧闪避敌弹（双侧闸门）
+	Input.action_press("hd_roll")
+	for f in 10:   # 长按 0.167s < 0.25s 阈值：不触发
+		main.player.update(1.0 / 60.0)
+	check("翻滚：短按不触发（长按 ≥0.25s 才出）", not main.player.rolling)
+	for f in 12:   # 累计长按过阈值（0.367s）
+		main.player.update(1.0 / 60.0)
+	check("翻滚：长按触发 + 闪避帧生效", main.player.rolling and main.player.dodge)
+	# 位移全程量法：触发帧抓起点（触发发生在长按循环中段，事后抓起点只剩残段）
+	var st0: Vector2 = Vector2(main.player.pos.x, main.player.pos.z)
+	for f in 30:   # 翻滚余程（0.45s = 27 帧）
+		main.player.update(1.0 / 60.0)
+	var d_roll: float = Vector2(main.player.pos.x, main.player.pos.z).distance_to(st0)
+	check("翻滚位移 ~2.8m 且结束（翻滚帧清空）", d_roll > 1.2 and d_roll < 4.0
+		and not main.player.rolling and not main.player.dodge,
+		"%.1fm" % d_roll)
+	check("翻滚后冷却在走", main.player.roll_cd_left() > 3.0)
+	Input.action_press("hd_roll")
+	for f in 20:   # 冷却内长按：不触发
+		main.player.update(1.0 / 60.0)
+	Input.action_release("hd_roll")
+	main.player.update(1.0 / 60.0)
+	check("冷却中长按不再翻滚", not main.player.rolling
+		and main.player.roll_cd_left() > 0.0)
+	# 闪避实测：士兵 2m 面对面必中弹——翻滚中打不中（health 不动），翻完掉血
+	var knf_i := -1
+	for i in main.soldiers.soldiers.size():
+		var sk0: Dictionary = main.soldiers.soldiers[i]
+		if not bool(sk0["dead"]) and not bool(sk0.get("gone", false)):
+			knf_i = i
+			break
+	if knf_i >= 0:
+		var knf: Dictionary = main.soldiers.soldiers[knf_i]
+		knf["pos"] = main.player.pos + Vector3(sin(main.player.yaw), 0,
+				cos(main.player.yaw)) * 2.0
+		knf["dead"] = false
+		knf["fire_cd"] = 0.0
+		knf["mag"] = 30
+		main.player.rolling = true
+		main.player.dodge = true
+		var hp_r0: float = main.player.health
+		main.soldiers._try_fire(knf, 1.0 / 60.0, 2.0)
+		check("翻滚闪避帧：士兵 2m 开火打不中玩家（health 不动）",
+			absf(main.player.health - hp_r0) < 0.01,
+			"hp %.1f→%.1f" % [hp_r0, main.player.health])
+		main.player.rolling = false
+		main.player.dodge = false
+		knf["fire_cd"] = 0.0
+		main.soldiers._try_fire(knf, 1.0 / 60.0, 2.0)
+		check("翻滚结束：同位置同士兵开火 = 掉血", main.player.health < hp_r0 - 1.0,
+			"hp %.1f→%.1f" % [hp_r0, main.player.health])
 	# 疾跑长跳（2026-12-27 用户「急跑加跳的话，能跳得更远一些」）：起跳水平
 	# ×1.3 沿出膛 + 空中低减速——疾跑跳距离 ≥4.5m 且 > 步跳 +1.5m（步跳 2.4m）
 	var jump_dist := func(spd0: float) -> float:

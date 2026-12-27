@@ -25,6 +25,15 @@ const JUMP_LEAP_MUL := 1.3      # 疾跑跳水平沿速倍率（2026-12-27 用�
 															 #	 6.5×1.3=8.45 m/s 出膛，0.8s 滞空 ≈6.5m——步跳 2.4m）
 const AIR_ACCEL := 5.0          # 空中操向加速度（地面 18 的弱化档——沿速保持、可轻纠向）
 const AIR_DECEL := 3.5          # 空中松键减速度（地面 24 的弱化档——跳出去的动量不被瞬杀）
+## 翻滚（2026-12-27 用户「增加一个翻滚技能，长按P键使用」）：P 长按 ≥ROLL_HOLD
+## 触发，朝移动方向（无输入 = 面向）快速翻滚；翻滚全程 = 闪避帧（敌弹不命中，
+## soldiers/main 双侧闸门），CD ROLL_CD——躲弹节奏技，位移 ≈ 2.8m
+const ROLL_T := 0.45            # 翻滚时长（s）
+const ROLL_SPEED := 9.5         # 翻滚初速（m/s，线性衰减到 ROLL_END）
+const ROLL_END := 3.0           # 翻滚末速（位移 ≈ (9.5+3)/2×0.45 ≈ 2.8m）
+const ROLL_CD := 4.0            # 冷却（s）
+const ROLL_HOLD := 0.25         # P 长按阈值（s；短按不触发）
+const EYE_H_ROLL := 0.75        # 翻滚眼高下潜（滚动观感）
 const PUSH_R := 0.5             # 障碍推出半径（onfoot 同款）
 const BASE_FOV := 75.0
 const RECOIL_FALL := 45.0       # 停火 0.25s 后每秒回落角度（度）
@@ -76,6 +85,13 @@ var proning := false      # 趴下（Z 按住；匍匐慢移 + 眼高贴地，AI
 var airborne := false     # 跳跃滞空（true = pos.y 高于地面、重力整合中）
 var _jump_v := 0.0        # 竖直速度（起跳 +JUMP_V，空中每帧 -JUMP_G·dt）
 var _jump_prev := false   # Space 边沿检测
+var rolling := false      # 翻滚中（dodge = 闪避帧：敌弹不命中）
+var dodge := false
+var _roll_t := 0.0        # 翻滚剩余时长
+var _roll_dir := Vector3.ZERO   # 翻滚方向（移动输入方向，无输入 = 面向）
+var _roll_cd := 0.0       # 翻滚冷却剩余
+var _p_hold := 0.0        # P 长按累计
+var _p_used := false      # 本次长按已触发（防按住连滚）
 var lean := 0.0            # 探头目标（-1 左 / 0 中 / +1 右，Q/E 按住）
 var lean_cur := 0.0        # 探头平滑值（向 lean 过渡；相机侧移/侧滚都吃它）
 
@@ -211,6 +227,12 @@ func enter(spawn: Vector3) -> void:
 	proning = false
 	airborne = false
 	_jump_v = 0.0
+	rolling = false
+	dodge = false
+	_roll_t = 0.0
+	_roll_cd = 0.0
+	_p_hold = 0.0
+	_p_used = false
 	lean = 0.0
 	lean_cur = 0.0
 	pitch = 0.0
@@ -261,9 +283,30 @@ func update(dt: float) -> void:
 		if sprinting or _speed >= RUN * 0.85:
 			_move_velocity *= JUMP_LEAP_MUL
 	_jump_prev = j_now
+	# 翻滚（P 长按 ≥0.25s，2026-12-27 用户定案）：趴姿/滞空/冷却中不触发；
+	# 触发后 _p_used 锁住本次按住（防按住连滚），松键复位
+	if _roll_cd > 0.0:
+		_roll_cd = maxf(0.0, _roll_cd - dt)
+	var p_now := Input.is_action_pressed("hd_roll")
+	if p_now and not proning and not airborne and not rolling \
+			and _roll_cd <= 0.0 and _roll_t <= 0.0:
+		_p_hold += dt
+		if _p_hold >= ROLL_HOLD and not _p_used:
+			_p_used = true
+			rolling = true
+			dodge = true
+			_roll_t = ROLL_T
+			_roll_cd = ROLL_CD
+			var rd := Vector2(mf, ms)
+			_roll_dir = ((Vector3(sin(yaw), 0, cos(yaw)) * mf
+					+ Vector3(-cos(yaw), 0, sin(yaw)) * ms).normalized()
+				if rd.length() > 0.01 else Vector3(sin(yaw), 0, cos(yaw)))
+	else:
+		_p_hold = 0.0
+		_p_used = false
 	# 探头（Q/E 按住，疾跑/趴姿收头）：目标 ±1，lean_cur 平滑过渡（≈0.17s）
 	var lean_t := 0.0
-	if not sprinting and not proning:
+	if not sprinting and not proning and not rolling:
 		if Input.is_action_pressed("hd_lean_left"):
 			lean_t -= 1.0
 		if Input.is_action_pressed("hd_lean_right"):
@@ -283,7 +326,15 @@ func update(dt: float) -> void:
 	lean_cur = move_toward(lean_cur, safe_lean_t, LEAN_SPEED * dt)
 	if lean_t == 0.0:
 		lean_cur = move_toward(lean_cur, 0.0, LEAN_SPEED * dt)
-	if moving:
+	if _roll_t > 0.0:
+		# 翻滚中：速度由翻滚接管（输入不介入），初速→末速线性衰减
+		_roll_t -= dt
+		var k := clampf(_roll_t / ROLL_T, 0.0, 1.0)
+		_move_velocity = _roll_dir * lerpf(ROLL_END, ROLL_SPEED, k)
+		if _roll_t <= 0.0:
+			rolling = false
+			dodge = false
+	elif moving:
 		# 常态步行 3.0 / Shift 疾跑 6.5 / 蹲再乘 0.45 / 趴乘 0.35；斜向不超速
 		var spd := (RUN if sprinting else WALK) \
 				* (PRONE_MUL if proning else (CROUCH_MUL if crouching else 1.0))
@@ -328,8 +379,10 @@ func update(dt: float) -> void:
 	if not in_separate:
 		pos.x = clampf(pos.x, -HDData.MAP_HALF, HDData.MAP_HALF)
 		pos.z = clampf(pos.z, -HDData.MAP_HALF, HDData.MAP_HALF)
-	# 相机：眼高（趴 0.42 / 蹲 0.95 / 站 1.55）+ 走动轻微点头（空中不点头）
-	var eye_target := EYE_H_PRONE if proning else (EYE_H_CROUCH if crouching else EYE_H)
+	# 相机：眼高（翻滚 0.75 下潜 / 趴 0.42 / 蹲 0.95 / 站 1.55）+ 走动轻微点头
+	# （空中不点头）
+	var eye_target := EYE_H_ROLL if rolling else (EYE_H_PRONE if proning
+			else (EYE_H_CROUCH if crouching else EYE_H))
 	_eye_h = lerpf(_eye_h, eye_target, 1.0 - exp(-14.0 * dt))
 	var bob := 0.0 if airborne else sin(_bob_t) * 0.02 * minf(_speed, 1.0)
 	# 相机：眼高（蹲 0.95）+ 走动轻微点头 + 探头侧移/压肩（沿屏幕右向量）
@@ -367,6 +420,11 @@ func eye_pos() -> Vector3:
 ## 胸位消费（趴下 = 更难被看见/被击中）；eye_pos 相机同源
 func eye_h() -> float:
 	return _eye_h
+
+
+## 翻滚冷却剩余（s；≤0 = 可翻滚）——main 每帧喂 HUD 冷却小字
+func roll_cd_left() -> float:
+	return _roll_cd
 
 
 ## 中弹：先过护甲（吸收 60%，吸多少扣多少护甲），余量扣血，归零判死（died 只发一次）

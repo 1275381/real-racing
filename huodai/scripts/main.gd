@@ -257,8 +257,9 @@ func _register_inputs() -> void:
 		"hd_slot1": [KEY_1], "hd_slot2": [KEY_2], "hd_melee": [KEY_X],
 		"hd_reload": [KEY_R], "hd_interact": [KEY_F],
 		"hd_lean_left": [KEY_Q], "hd_lean_right": [KEY_E],
-		# 姿态（2026-12-27 用户「增加一个趴下的动作还有跳」）：Space 跳 / Z 按住趴
-		"hd_jump": [KEY_SPACE], "hd_prone": [KEY_Z],
+		# 姿态（2026-12-27 用户「增加一个趴下的动作还有跳」）：Space 跳 / Z 按住趴；
+		# 翻滚技能（用户「长按P键使用」）：P 长按 ≥0.25s 触发
+		"hd_jump": [KEY_SPACE], "hd_prone": [KEY_Z], "hd_roll": [KEY_P],
 		# 检视（2026-11-20 MK4「极光魅影」「引擎启动检视」——考证 item5：端游
 		# 2026-11-20 用户点名「J 触发」——检视键定 KEY_J（第 1 轮验收曾
 		# 按「三角洲默认 I」纠偏，用户实测按 J 无反应后定回 J）；
@@ -1093,6 +1094,8 @@ func _on_lock_unlocked(lock_id: String) -> void:
 
 ## 敌弹命中：扣血 + 受击方向弧（来袭方向相对视线：0 正前、+ 右侧）
 func _on_player_hit(dmg: float, from: Vector3, pen: int = HDData.ENEMY_GUN_PEN) -> void:
+	if player.rolling:
+		return   # 翻滚闪避帧兜底（主闸在 soldiers._try_fire：曳光走 miss）
 	player.hit(dmg, HDData.ENEMY_GUN_AD, pen)
 	var to := from - player.pos
 	var fwd := Vector2(sin(player.yaw), cos(player.yaw))
@@ -1238,6 +1241,7 @@ func _step_mission(dt: float) -> void:
 	if _tick_raid_clock():
 		return
 	player.update(dt)
+	hud.set_roll_cd(player.roll_cd_left())   # 翻滚冷却小字（准星下）
 	if _using.is_empty():
 		guns.update(dt)          # 使用物资时收枪：不能开火/换弹
 	soldiers.update(dt, true)
@@ -1328,6 +1332,7 @@ func _step_footsteps() -> void:
 
 func _step_range(dt: float) -> void:
 	player.update(dt)
+	hud.set_roll_cd(player.roll_cd_left())   # 翻滚冷却小字（准星下）
 	_step_footsteps()
 	guns.update(dt)
 	targets.update(dt)

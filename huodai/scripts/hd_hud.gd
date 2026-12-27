@@ -1348,6 +1348,25 @@ func set_melee_reach(on: bool, in_reach: bool) -> void:
 					else Color(0.85, 0.87, 0.82, 0.8))
 
 
+## 翻滚冷却小字（2026-12-27 翻滚技能）：t > 0 = 冷却中显示「翻滚 x.xs」，
+## 准星下第二行（刺程小字之下）；t ≤ 0 隐藏
+var _roll_tip: Label
+
+func set_roll_cd(t: float) -> void:
+	if _center == null:
+		setup()
+	if t > 0.0 and _roll_tip == null:
+		_roll_tip = _mk_label("翻滚 4.0s", 12, COL_ACCENT)
+		_roll_tip.set_anchors_preset(Control.PRESET_CENTER)
+		_roll_tip.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_roll_tip.offset_top = 36.0
+		_center.add_child(_roll_tip)
+	if _roll_tip != null:
+		_roll_tip.visible = t > 0.0
+		if t > 0.0:
+			_roll_tip.text = "翻滚 %.1fs" % t
+
+
 ## 左上角 TTK（靶场专属，2026-11-01 用户需求）：空串隐藏；懒建标签
 func set_ttk(text: String) -> void:
 	if _ttk_label == null:

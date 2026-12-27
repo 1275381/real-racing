@@ -977,15 +977,19 @@ func _try_fire(s: Dictionary, dt: float, dist: float) -> void:
 	if tgt < 0 and _player_sprinting():
 		spread *= SPRINT_SPREAD_MUL
 	dir = (dir + Vector3(randf() - 0.5, (randf() - 0.5) * 0.5, randf() - 0.5) * spread).normalized()
-	# 命中判定：射程内 + 未被墙挡 + 射线与玩家命中球（r=0.5 @ 胸口）相交
+	# 命中判定：射程内 + 未被墙挡 + 射线与玩家命中球（r=0.5 @ 胸口）相交。
+	# 翻滚闪避帧（2026-12-27 翻滚技能）：玩家翻滚中敌弹全 miss——曳光从身边
+	# 掠过（hit=false 走 miss 曳光），不进 player_hit
 	var pc: Vector3 = aim
 	var hit := false
 	var rng: float = ALERT_DIST if float(s["alert_t"]) > 0.0 else ENGAGE_DIST
 	var end_d: float = rng
 	var t: float = (pc - eye).dot(dir)
+	var dodge_shot: bool = tgt < 0 and _player != null \
+			and bool(_player.get("rolling"))
 	if t > 0.5 and t < rng and (pc - eye - dir * t).length() < HIT_R:
 		var wd: float = _world.wall_hit(eye, dir, t - 0.2)
-		if wd >= t - 0.2:
+		if wd >= t - 0.2 and not dodge_shot:
 			hit = true
 			end_d = t
 	if not hit:
