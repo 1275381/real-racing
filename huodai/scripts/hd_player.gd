@@ -265,7 +265,8 @@ func update(dt: float) -> void:
 	if Input.is_physical_key_pressed(KEY_W):
 		mf += 1.0
 	if Input.is_physical_key_pressed(KEY_S):
-		ms -= 1.0
+		mf -= 1.0   # 后退（前向轴；2026-12-27 姿态改写时误写成 ms 平移轴——
+					#	 后退键变成向左平移，用户实锤 + WASD 映射回归锁补上）
 	if Input.is_physical_key_pressed(KEY_D):
 		ms += 1.0
 	if Input.is_physical_key_pressed(KEY_A):

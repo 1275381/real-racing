@@ -2000,6 +2000,43 @@ func _run() -> void:
 		main.soldiers._try_fire(knf, 1.0 / 60.0, 2.0)
 		check("翻滚结束：同位置同士兵开火 = 掉血", main.player.health < hp_r0 - 1.0,
 			"hp %.1f→%.1f" % [hp_r0, main.player.health])
+	# WASD 方向绑定回归（2026-12-27 用户「后退键被绑定成了向左」——姿态改写
+	# 输入块时 KEY_S 误写 ms 平移轴）：物理键注入（parse+flush_buffered_events
+	# 才进 is_physical_key_pressed）走真实键态，四键各 0.1s 采样 _move_velocity，
+	# 断言 前进=前向、S=后向、A=左、D=右
+	var wasd_bad: Array = []
+	for wd0 in [[KEY_W, "W"], [KEY_S, "S"], [KEY_A, "A"], [KEY_D, "D"]]:
+		var wd: Array = wd0
+		var ev_d: InputEventKey = InputEventKey.new()
+		ev_d.physical_keycode = wd[0]
+		ev_d.pressed = true
+		Input.parse_input_event(ev_d)
+		Input.flush_buffered_events()
+		for f2 in 12:   # 速度爬满：单帧只有 accel 18/60 = 0.3，10 帧到 3.0
+			main.player.update(1.0 / 60.0)
+		var wd_v: Vector3 = main.player._move_velocity
+		var ev_d2: InputEventKey = InputEventKey.new()
+		ev_d2.physical_keycode = wd[0]
+		ev_d2.pressed = false
+		Input.parse_input_event(ev_d2)
+		Input.flush_buffered_events()
+		for f3 in 15:   # 刹停：上一颗键的残余动量不污染下一颗的采样（24/60×15 = 6 > 3.0）
+			main.player.update(1.0 / 60.0)
+		var wd_fwd := Vector3(sin(main.player.yaw), 0, cos(main.player.yaw))
+		var wd_right := Vector3(-cos(main.player.yaw), 0, sin(main.player.yaw))
+		var want_fwd: bool = wd[1] == "W"
+		var want_back: bool = wd[1] == "S"
+		var want_left: bool = wd[1] == "A"
+		var want_right: bool = wd[1] == "D"
+		var dot_f: float = wd_v.normalized().dot(wd_fwd) if wd_v.length() > 0.1 else 9.9
+		var dot_r: float = wd_v.normalized().dot(wd_right) if wd_v.length() > 0.1 else 9.9
+		var ok: bool = wd_v.length() > 2.0 and (
+			(want_fwd and dot_f > 0.9) or (want_back and dot_f < -0.9)
+			or (want_left and dot_r < -0.9) or (want_right and dot_r > 0.9))
+		if not ok:
+			wasd_bad.append("%s v=%s" % [wd[1], str(wd_v)])
+	check("WASD 方向绑定（W 前 / S 后 / A 左 / D 右）", wasd_bad.is_empty(),
+		str(wasd_bad))
 	# 疾跑长跳（2026-12-27 用户「急跑加跳的话，能跳得更远一些」）：起跳水平
 	# ×1.3 沿出膛 + 空中低减速——疾跑跳距离 ≥4.5m 且 > 步跳 +1.5m（步跳 2.4m）
 	var jump_dist := func(spd0: float) -> float:
