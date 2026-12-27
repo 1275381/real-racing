@@ -1818,6 +1818,27 @@ func _run() -> void:
 		main.guns.try_fire()
 		check("匕首超程不中（2.2m 射程）",
 				absf(float(main.soldiers.soldiers[kn_i]["hp"]) - hp_k) < 0.01)
+		# 刀无视护甲等级（2026-12-27 用户「刀没有正式伤害」）：pen 6→99（双头弹
+		# 哨兵先例）——士兵侧各兵种甲 ≤5 级、旧 pen6 本就全额（行为不变，口径
+		# 统一防新增高甲兵种再文实不符）；真行为变化在靶场：平板调 6 级甲假人
+		# 旧版只刺进 45（六级弹对同级甲 75%），现足额 60 + 甲削 60
+		main.targets.set_armor_lv(6)
+		main.targets.set_dummy_hp(300.0)
+		main.targets.reset_all()
+		var kn_t: Dictionary = main.targets._targets[2]
+		main.player.enter((kn_t["root"] as Node3D).position + Vector3(1.5, 1.55, 0))
+		main.player.yaw = -PI * 0.5   # 面朝 -X（假人在西侧）
+		main.player.pitch = 0.0
+		main.player.update(0.016)
+		main.guns._equip("melee")
+		main.guns.fire_cd = 0.0
+		main.guns.try_fire()
+		check("匕首 vs 6 级甲假人（平板调甲）：足额 60 + 甲削 60（无视护甲等级）",
+			absf(float(kn_t["hp"]) - 240.0) < 0.01
+				and absf(float(kn_t["armor"]) - 70.0) < 0.01,
+			"hp=%.1f armor=%.1f" % [float(kn_t["hp"]), float(kn_t["armor"])])
+		main.targets.set_armor_lv(1)
+		main.targets.set_dummy_hp(100.0)
 		main.soldiers.reset_all()
 	main.guns._equip("primary")
 

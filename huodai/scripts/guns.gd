@@ -603,7 +603,7 @@ static func mod_def(mid: String) -> Dictionary:
 ## id 取，gun_by_id 照样查得到）
 const MELEE := [
 	{"id": "knife", "name": "战术匕首", "melee": true,
-		"desc": "近战 · 突刺 60 伤 · X 拔刀（穿透按六级弹，无视护甲等级）",
+		"desc": "近战 · 突刺 60 伤 · X 拔刀（无视护甲等级全程足额，另削 60 甲耐久）",
 		"dmg": 60, "cd": 0.45, "range": 2.2, "auto": false, "mag": 0,
 		"pellets": 1, "spread": 0.0, "price": 0, "mv": 820, "ad": 60},
 ]

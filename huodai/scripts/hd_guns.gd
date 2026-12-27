@@ -987,7 +987,7 @@ func _melee_swing() -> void:
 		hit_enemy.emit(kind, int(h["i"]), Vector3(h["point"]),
 				dmg * (HEADSHOT_MUL if head else 1.0), head)
 	elif kind == "target" and targets != null:
-		targets.on_hit(int(h["i"]), dmg, dmg, 6)
+		targets.on_hit(int(h["i"]), dmg, dmg, 99)   # 刀无视护甲等级（与刺兵同口径）
 	fired.emit()
 	var rc2: Array = RECOIL.get("knife", [0.35, 0.06, 0.03])
 	player.recoil_pitch += deg_to_rad(float(rc2[0])) * 0.6
@@ -3152,7 +3152,8 @@ func try_fire() -> void:
 	if cur_id == "":
 		return
 	# 近战（2026-11-01 战术匕首）：短射线高额伤、无弹药/换弹/曳光/火光，
-	# 穿透按六级弹（main 结算旁路弹种）；ammo=-1 哨兵须在弹药门之前分流
+	# 无视护甲等级全程足额（main 结算/靶场 on_hit 同口径 pen99）；ammo=-1
+	# 哨兵须在弹药门之前分流
 	if bool(_g.get("melee", false)):
 		if reloading > 0.0 or fire_cd > 0.0:
 			return

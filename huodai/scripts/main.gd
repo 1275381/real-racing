@@ -767,10 +767,12 @@ func _on_hit_enemy(kind: String, idx: int, point: Vector3, dmg: float, head: boo
 	# 弹种（2026-11-01 改 1~6 级弹）：伤害倍率 + 穿透等级随枪结算；
 	# 枪甲伤 ad 一并接进实弹路径——此前缺省 ad=0 甲永不耗尽，精英 4 甲
 	# 身体部位恒 0% 入肉只剩爆头可打的失衡就此修复
-	# 近战匕首（2026-11-01）：不吃弹种倍率/穿透——按六级弹穿透、甲伤=
-	# 伤害值（护甲直接击穿磨损后全额入肉）
+	# 近战匕首（2026-11-01）：不吃弹种倍率——pen 99 = 无视护甲等级全程足额
+	# 入肉（2026-12-27 用户「刀没有正式伤害」：旧 pen6 对满耐久 6 级甲只有
+	# 75% 入肉，与简介「无视护甲等级」文实不符；照双头弹 pen≥90 哨兵先例），
+	# 甲伤 = 伤害值（每刀另削 60 甲耐久，反甲近战定位）
 	if guns.cur_id == "knife":
-		var rk: Dictionary = soldiers.apply_hit(idx, dmg, head, dmg, 6)
+		var rk: Dictionary = soldiers.apply_hit(idx, dmg, head, dmg, 99)
 		hud.hitmark(head, bool(rk.get("killed", false)), bool(rk.get("armor", false)))
 		audio.play_hit()
 		return
@@ -1358,7 +1360,7 @@ func _range_ttk_text() -> String:
 	if not melee and _eff_sup(guns.cur_id):
 		dmg *= HDData.SUP_DMG_MUL
 	var ad: float = dmg if melee else float(g.get("ad", 0.0))
-	var pen: int = 6 if melee else int(ammo.get("pen", 2))
+	var pen: int = 99 if melee else int(ammo.get("pen", 2))   # 刀无视护甲等级
 	var cd: float = float(g.get("cd", 0.1))
 	var prof: Array = g.get("cd_profile", [])
 	if not prof.is_empty():
