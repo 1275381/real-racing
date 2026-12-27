@@ -1855,6 +1855,36 @@ func _run() -> void:
 		check("刀·实机开火路径（Input→update→try_fire）刺靶掉血",
 			float(kn_t["hp"]) < kn_live0 - 55.0,
 			"hp %.0f→%.0f（未掉 = 外层弹药门仍吞刀刺）" % [kn_live0, float(kn_t["hp"])])
+		# 刀可用性（2026-12-27 用户「够不到太远，又没有范围」）：刺程 3m 表值 +
+		# 按住左键连刺（melee 计 auto）+ 地面刺程环随玩家 + 切枪隐藏
+		check("刀刺程表值 3m（旧 2.2m）",
+			absf(float(Guns.gun_by_id("knife")["range"]) - 3.0) < 0.01)
+		main.targets.set_dummy_hp(300.0)
+		main.targets.set_armor_lv(1)
+		main.targets.reset_all()
+		var kn_hold: Dictionary = main.targets._targets[2]
+		main.player.enter((kn_hold["root"] as Node3D).position + Vector3(1.5, 1.55, 0))
+		main.player.yaw = -PI * 0.5
+		main.player.pitch = 0.0
+		main.player.update(0.016)
+		main.guns._equip("melee")
+		main.guns.fire_cd = 0.0
+		Input.action_press("hd_fire")
+		for f in 60:   # 按住 1s：连刺（若仍是单刺语义只有 1 刀 = hp 240）
+			main.guns.update(1.0 / 60.0)
+		Input.action_release("hd_fire")
+		main.guns.update(1.0 / 60.0)
+		check("按住左键连刺（1s ≥2 刀 = 伤 ≥120）", float(kn_hold["hp"]) <= 180.0,
+			"hp=%.0f" % float(kn_hold["hp"]))
+		var kn_ring: Node3D = main.guns.find_child("melee_reach_ring", true, false)
+		check("刺程环在位：刀装上可见、半径 = 刺程 3m、随玩家", kn_ring != null
+			and kn_ring.visible
+			and absf(((kn_ring.mesh as TorusMesh).outer_radius
+				+ (kn_ring.mesh as TorusMesh).inner_radius) * 0.5 - 3.0) < 0.01
+			and (kn_ring as Node3D).position.distance_to(main.player.pos) < 0.1)
+		main.guns._equip("primary")
+		main.guns.update(1.0 / 60.0)
+		check("切回枪械：刺程环隐藏", kn_ring != null and not kn_ring.visible)
 		main.targets.set_armor_lv(1)
 		main.targets.set_dummy_hp(100.0)
 		main.soldiers.reset_all()

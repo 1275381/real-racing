@@ -123,6 +123,8 @@ func _ready() -> void:
 		str(Guns.gun_by_id(guns.cur_id).get("name", guns.cur_id)),
 		int(stash.dur_of(guns.cur_id) - float(_raid_wear.get(guns.cur_id, 0.0)))],
 		Color(1.0, 0.48, 0.27)))
+	guns.melee_reach.connect(func(on: bool, in_reach: bool):
+		hud.set_melee_reach(on, in_reach))   # 刀刺程：准星点亮 + 刺程小字
 
 	soldiers = HDSoldiers.new()
 	add_child(soldiers)

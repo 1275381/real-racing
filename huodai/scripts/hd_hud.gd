@@ -1324,6 +1324,30 @@ func _pad_show_brief(gid: String, is_cur: bool) -> void:
 	_pad_gun_brief.text = ""
 
 
+## 刀刺程指示（2026-12-27 用户「又没有范围」）：on = 刀装上（准星下小字 +
+## CenterLayer 准星点亮开关）；in_reach = 准星朝向刺程内可刺目标
+var _melee_tip: Label
+
+func set_melee_reach(on: bool, in_reach: bool) -> void:
+	if _center == null:
+		setup()
+	_center.melee_reach = on and in_reach
+	_center.queue_redraw()
+	if on and _melee_tip == null:
+		_melee_tip = _mk_label("刺程 3m · 贴身可刺", 12, Color(0.85, 0.87, 0.82, 0.8))
+		_melee_tip.set_anchors_preset(Control.PRESET_CENTER)
+		_melee_tip.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_melee_tip.offset_top = 18.0   # 准星下方 18px（跟随窗口缩放）
+		_center.add_child(_melee_tip)
+	if _melee_tip != null:
+		_melee_tip.visible = on
+		if on:
+			_melee_tip.text = "可刺！" if in_reach else "刺程 3m"
+			_melee_tip.add_theme_color_override("font_color",
+					Color(1.0, 0.7, 0.36, 0.95) if in_reach
+					else Color(0.85, 0.87, 0.82, 0.8))
+
+
 ## 左上角 TTK（靶场专属，2026-11-01 用户需求）：空串隐藏；懒建标签
 func set_ttk(text: String) -> void:
 	if _ttk_label == null:
@@ -1840,6 +1864,7 @@ class CenterLayer extends Control:
 	const COL_TEXT := Color(0.85, 0.87, 0.82)
 
 	var ads_on := false           # true = 开镜，准星隐藏
+	var melee_reach := false      # 刀装上且准星朝向刺程内目标 → 准星点亮琥珀
 	var hit_t := 0.0              # 命中标记剩余寿命
 	var hit_dur := 0.24
 	var hit_kill := false
@@ -1857,11 +1882,12 @@ class CenterLayer extends Control:
 		if not ads_on:
 			var gap := 6.0
 			var ln := 9.0
-			draw_line(c + Vector2(gap, 0), c + Vector2(gap + ln, 0), COL_CROSS, 2.0)
-			draw_line(c - Vector2(gap, 0), c - Vector2(gap + ln, 0), COL_CROSS, 2.0)
-			draw_line(c + Vector2(0, gap), c + Vector2(0, gap + ln), COL_CROSS, 2.0)
-			draw_line(c - Vector2(0, gap), c - Vector2(0, gap + ln), COL_CROSS, 2.0)
-			draw_circle(c, 1.6, COL_CROSS)
+			var col_cross := COL_ACCENT if melee_reach else COL_CROSS
+			draw_line(c + Vector2(gap, 0), c + Vector2(gap + ln, 0), col_cross, 2.0)
+			draw_line(c - Vector2(gap, 0), c - Vector2(gap + ln, 0), col_cross, 2.0)
+			draw_line(c + Vector2(0, gap), c + Vector2(0, gap + ln), col_cross, 2.0)
+			draw_line(c - Vector2(0, gap), c - Vector2(0, gap + ln), col_cross, 2.0)
+			draw_circle(c, 1.6, col_cross)
 		if hit_t > 0.0:
 			var a := clampf(hit_t / maxf(hit_dur, 0.01), 0.0, 1.0)
 			var col := Color(1, 1, 1, a)

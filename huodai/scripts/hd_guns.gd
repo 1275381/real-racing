@@ -16,6 +16,7 @@ extends Node3D
 signal fired
 signal reloaded
 signal jammed      # 耐久过低卡壳（第四阶段：枪械耐久）
+signal melee_reach(on: bool, in_reach: bool)   # 刀刺程指示（main 接 hud.set_melee_reach）
 signal hit_enemy(kind: String, idx: int, point: Vector3, dmg: float, head: bool)
 
 
@@ -684,6 +685,7 @@ func update(dt: float) -> void:
 	_tick_bullets(dt)
 	if player == null or player.dead or player.cam == null:
 		return
+	_update_melee_reach()   # 刀刺程指示（环 + 准星点亮）；早退分支前更新
 	# 本帧相机摆位先钉进 vm 相机（幂等，同帧重复同步零代价）：try_fire 的
 	# 曳光起点 muzzle_world、掉匣落点全靠「holder.to_global=主世界坐标」
 	# 这条不变量，而它成立的唯一前提是 vm 相机 transform == 主相机 transform
@@ -738,7 +740,8 @@ func update(dt: float) -> void:
 	# ——装上后 auto=true 按住连发 + burst=2（扳机每起新边沿补一个两发点射）；
 	# 未装 = 原厂半自动（auto=false 走 tap 门，burst=0 无点射）
 	var sr25_kit := cur_id == "sr25" and _m14_mod("fullauto")
-	var auto_now := bool(_g.get("auto", true)) or (sr25_kit and bool(Guns.SR25_MODS["fullauto"]["auto_to"]))
+	var auto_now := bool(_g.get("auto", true)) or bool(_g.get("melee", false)) \
+			or (sr25_kit and bool(Guns.SR25_MODS["fullauto"]["auto_to"]))
 	var fire_ok := fire_pressed if auto_now else fire_tap
 	# 三连发（表 burst，2026-10-25 MK4 用户定案）：点一下边沿起一个 N 发点射，
 	# 打完为止（松手不打断——点射一旦扣出就完成）；按住不重复、点射中再点无效。
@@ -979,6 +982,45 @@ func _cd_after_shot() -> float:
 ## 近战突刺（2026-11-01 战术匕首）：2.2m 短射线，命中士兵走 hit_enemy
 ## （main 按 6 级穿透、甲伤=伤害结算）、命中假人直扣（同参数）；刃风音 +
 ## 突刺前冲动画 + 小后坐；无弹药无曳光无火光
+## 刀刺程指示（2026-12-27 用户「够不到太远，又没有范围」）：地面刺程环 +
+## 准星点亮——环半径 = 刺程表值，随玩家走；准星朝向可刺目标（士兵/假人）
+## 时 HUD 点亮。环在 setup 懒建（刀装上才可见）
+var _reach_ring: MeshInstance3D
+
+func _update_melee_reach() -> void:
+	var on := cur_id == "knife"
+	if _reach_ring == null and on:
+		var ring := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		var rr: float = float(_g.get("range", 3.0))
+		tm.inner_radius = rr - 0.025
+		tm.outer_radius = rr + 0.025
+		var rm := StandardMaterial3D.new()
+		rm.albedo_color = Color(1.0, 0.7, 0.36, 0.4)
+		rm.emission_enabled = true
+		rm.emission = Color(1.0, 0.7, 0.36)
+		rm.emission_energy_multiplier = 0.5
+		rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		tm.material = rm
+		ring.mesh = tm
+		ring.name = "melee_reach_ring"
+		ring.visible = false
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(ring)
+		_reach_ring = ring
+	if _reach_ring != null:
+		_reach_ring.visible = on
+		if on:
+			_reach_ring.position = player.pos + Vector3(0, 0.05, 0)
+	var in_reach := false
+	if on:
+		var h := raycast_all(player.cam.global_position,
+				-player.cam.global_transform.basis.z, float(_g.get("range", 3.0)))
+		in_reach = str(h.get("type", "")) in ["soldier", "soldier_head", "target"]
+	melee_reach.emit(on, in_reach)
+
+
 func _melee_swing() -> void:
 	fire_cd = float(_g.get("cd", 0.45))
 	_stab_t = 1.0
