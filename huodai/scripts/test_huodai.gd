@@ -1837,6 +1837,24 @@ func _run() -> void:
 			absf(float(kn_t["hp"]) - 240.0) < 0.01
 				and absf(float(kn_t["armor"]) - 70.0) < 0.01,
 			"hp=%.1f armor=%.1f" % [float(kn_t["hp"]), float(kn_t["armor"])])
+		# 实机开火路径锁（2026-12-27 用户「假人没有掉血」实锤）：update 外层
+		# 弹药门曾把 ammo=-1 的刀分流进 start_reload（no-op）——实机按开火键
+		# 一刀都刺不出；回归直调 try_fire 绕过此门所以全绿。锁：走 Input 开火
+		# 全路径（press→update 边沿）刀刺必须掉血
+		main.player.enter((kn_t["root"] as Node3D).position + Vector3(1.5, 1.55, 0))
+		main.player.yaw = -PI * 0.5
+		main.player.pitch = 0.0
+		main.player.update(0.016)
+		main.guns.fire_cd = 0.0
+		var kn_live0: float = float(kn_t["hp"])
+		Input.action_release("hd_fire")
+		main.guns.update(1.0 / 60.0)   # 松键帧：确保 tap 边沿干净
+		Input.action_press("hd_fire")
+		main.guns.update(1.0 / 60.0)
+		Input.action_release("hd_fire")
+		check("刀·实机开火路径（Input→update→try_fire）刺靶掉血",
+			float(kn_t["hp"]) < kn_live0 - 55.0,
+			"hp %.0f→%.0f（未掉 = 外层弹药门仍吞刀刺）" % [kn_live0, float(kn_t["hp"])])
 		main.targets.set_armor_lv(1)
 		main.targets.set_dummy_hp(100.0)
 		main.soldiers.reset_all()

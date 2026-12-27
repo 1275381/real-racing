@@ -789,7 +789,12 @@ func update(dt: float) -> void:
 		if _trig_delay > FIRE_GATE:
 			fire_ok = false   # 蓄力中——当帧不出弹（蓄满帧即放行开火）
 	if fire_ok and fire_cd <= FIRE_GATE and reloading <= 0.0:
-		if ammo > 0:
+		# 刀（melee，ammo=-1 哨兵）必须 bypass 外层弹药门：实机开火走这条
+		# update 路径，旧版 ammo>0 不成立 → start_reload（刀内 no-op）→
+		# 实机一刀都刺不出（2026-12-27 用户「假人没有掉血」实锤；回归直调
+		# try_fire 绕过此门所以全绿）。try_fire 内部自带 melee 分流 +
+		# 冷却/换弹门，这里放行即可
+		if ammo > 0 or bool(_g.get("melee", false)):
 			try_fire()
 		else:
 			start_reload()
