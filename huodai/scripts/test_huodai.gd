@@ -1948,6 +1948,29 @@ func _run() -> void:
 		main.player.update(1.0 / 60.0)
 	check("松 Z 起身：眼高回站姿", absf(main.player.eye_h() - 1.55) < 0.05
 		and not main.player.proning, "eye=%.2f" % main.player.eye_h())
+	# 疾跑长跳（2026-12-27 用户「急跑加跳的话，能跳得更远一些」）：起跳水平
+	# ×1.3 沿出膛 + 空中低减速——疾跑跳距离 ≥4.5m 且 > 步跳 +1.5m（步跳 2.4m）
+	var jump_dist := func(spd0: float) -> float:
+		main.player.enter(HDData.HALL_CENTER + Vector3(0, HDData.HALL_FLOOR_Y, 11.0))
+		main.player.yaw = PI
+		main.player.update(1.0 / 60.0)
+		main.player._move_velocity = Vector3(sin(PI), 0, cos(PI)) * spd0   # -Z 前向定速
+		main.player.update(1.0 / 60.0)   # 暖帧：跳沿读上一帧 _speed，先把注入速度吃进 _speed
+		main.player._move_velocity = Vector3(sin(PI), 0, cos(PI)) * spd0   # 暖帧地面减速回补
+		var st := Vector2(main.player.pos.x, main.player.pos.z)
+		Input.action_press("hd_jump")
+		main.player.update(1.0 / 60.0)
+		Input.action_release("hd_jump")
+		for f in 56:   # 滞空全程
+			main.player.update(1.0 / 60.0)
+		var d: float = Vector2(main.player.pos.x, main.player.pos.z).distance_to(st)
+		main.player.update(1.0 / 60.0)
+		return d
+	var d_walk: float = jump_dist.call(3.0)
+	var d_run: float = jump_dist.call(6.5)
+	check("疾跑长跳：距离 ≥4.5m 且 > 步跳 +1.5m（急跑加跳跳得更远）",
+		d_run >= 4.5 and d_run > d_walk + 1.5,
+		"步跳 %.1fm / 疾跑跳 %.1fm" % [d_walk, d_run])
 
 	# 10e. 视效动画（2026-11-03 用户「机枪弹链真实滑动 / 狙击枪抛壳」）
 	#      a) 弹链棘轮：m3 开火 → 滑动条存在、目标偏移 +1 链距、走满回跳有界

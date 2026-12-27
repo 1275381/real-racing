@@ -21,6 +21,10 @@ const EYE_H_CROUCH := 0.95
 const EYE_H_PRONE := 0.42       # 趴姿眼高（匍匐贴地）
 const JUMP_V := 4.6             # 起跳竖直速度（跳高 ≈ V²/2G ≈ 0.92m——够不上 1.2m 掩体）
 const JUMP_G := 11.5            # 空中重力（m/s²；滞空 ≈0.8s）
+const JUMP_LEAP_MUL := 1.3      # 疾跑跳水平沿速倍率（2026-12-27 用户「急跑加跳跳得更远」：
+															 #	 6.5×1.3=8.45 m/s 出膛，0.8s 滞空 ≈6.5m——步跳 2.4m）
+const AIR_ACCEL := 5.0          # 空中操向加速度（地面 18 的弱化档——沿速保持、可轻纠向）
+const AIR_DECEL := 3.5          # 空中松键减速度（地面 24 的弱化档——跳出去的动量不被瞬杀）
 const PUSH_R := 0.5             # 障碍推出半径（onfoot 同款）
 const BASE_FOV := 75.0
 const RECOIL_FALL := 45.0       # 停火 0.25s 后每秒回落角度（度）
@@ -247,10 +251,15 @@ func update(dt: float) -> void:
 	var moving := mf != 0.0 or ms != 0.0
 	sprinting = Input.is_physical_key_pressed(KEY_SHIFT) and moving \
 			and not crouching and not proning
-	# 跳（Space 边沿）：站/蹲可跳，趴姿禁跳；滞空中不二段
+	# 跳（Space 边沿）：站/蹲可跳，趴姿禁跳；滞空中不二段。疾跑中起跳 =
+	# 长跳：水平速度 ×1.3 沿出膛（动量在空中低速衰减，见 AIR_ACCEL/DECEL）。
+	# 起跳沿速门槛 = 疾跑标记 或 水平速 ≥ RUN×0.85（高速即长跳，测试/异常
+	# 高速态同样成立，不单绑 Shift 物理键）
 	var j_now := Input.is_action_pressed("hd_jump")
 	if j_now and not _jump_prev and not proning and not airborne and _jump_v <= 0.0:
 		_jump_v = JUMP_V
+		if sprinting or _speed >= RUN * 0.85:
+			_move_velocity *= JUMP_LEAP_MUL
 	_jump_prev = j_now
 	# 探头（Q/E 按住，疾跑/趴姿收头）：目标 ±1，lean_cur 平滑过渡（≈0.17s）
 	var lean_t := 0.0
@@ -283,10 +292,13 @@ func update(dt: float) -> void:
 		# 屏幕右 = 前向 × 上。onfoot 踩过的坑：写成 (cos,0,-sin) 是屏幕左
 		var right := Vector3(-cos(yaw), 0, sin(yaw))
 		var dir := (fwd * mf + right * ms).normalized()
+		# 空中：低速操向/低速衰减（长跳动量不被地面加速度/减速度瞬杀）
+		var accel := (AIR_ACCEL if airborne else MOVE_ACCEL)
 		_move_velocity = _move_velocity.move_toward(dir * desired_speed,
-				MOVE_ACCEL * dt)
+				accel * dt)
 	else:
-		_move_velocity = _move_velocity.move_toward(Vector3.ZERO, MOVE_DECEL * dt)
+		var decel := (AIR_DECEL if airborne else MOVE_DECEL)
+		_move_velocity = _move_velocity.move_toward(Vector3.ZERO, decel * dt)
 	_speed = Vector2(_move_velocity.x, _move_velocity.z).length()
 	pos += _move_velocity * dt
 	if _world != null:
