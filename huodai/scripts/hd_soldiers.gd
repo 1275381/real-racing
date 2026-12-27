@@ -965,9 +965,13 @@ func _try_fire(s: Dictionary, dt: float, dist: float) -> void:
 	s["fire_cd"] = FIRE_CD if int(s["burst"]) > 0 \
 			else randf_range(BURST_PAUSE_MIN, BURST_PAUSE_MAX) * float(td["pause"])
 	# 弹道：from = pos+(0,1.5,0)，朝玩家胸口 + 散布抖动（基础 0.03 + 距离/60×0.05，疾跑 ×1.4）
+	# 胸位随姿态：趴下（2026-12-27 姿态系统）胸口贴地 → 瞄准点下移 0.45——
+	# 远距离弹道从趴姿头顶掠过（趴下 = 真实的被弹率下降）
 	var eye: Vector3 = s["pos"] + Vector3(0, EYE_H, 0)
 	var tgt := int(s["tgt"])
-	var aim: Vector3 = _tpos(s) + Vector3(0, CHEST_Y, 0)
+	var chest_y := 0.45 if (_player != null and bool(_player.get("proning"))) \
+			else CHEST_Y
+	var aim: Vector3 = _tpos(s) + Vector3(0, chest_y, 0)
 	var dir: Vector3 = (aim - eye).normalized()
 	var spread: float = (SPREAD_BASE + minf(dist, SPREAD_CAP_DIST) * SPREAD_PER_M) * float(td["spread"])
 	if tgt < 0 and _player_sprinting():
@@ -1520,7 +1524,10 @@ func _ppos() -> Vector3:
 
 ## 玩家眼位：稳妥起见一律 pos + 1.55（契约建议，不依赖 eye_pos 的存在）
 func _peye() -> Vector3:
-	return _ppos() + Vector3(0, 1.55, 0)
+	var eh := 1.55   # 契约缺省（玩家未暴露眼高时）
+	if _player != null and _player.has_method("eye_h"):
+		eh = float(_player.eye_h())   # 趴/蹲姿态真实眼高（趴下 = 视线更低更难被看见）
+	return _ppos() + Vector3(0, eh, 0)
 
 
 func _pdist(s: Dictionary) -> float:

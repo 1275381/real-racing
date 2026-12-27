@@ -15,8 +15,12 @@ signal died
 const WALK := 3.0
 const RUN := 6.5
 const CROUCH_MUL := 0.45        # 蹲行移速倍率（蹲 0.45×）
+const PRONE_MUL := 0.35         # 匍匐移速倍率（趴 0.35×，2026-12-27 用户「增加趴下的动作」）
 const EYE_H := 1.55
 const EYE_H_CROUCH := 0.95
+const EYE_H_PRONE := 0.42       # 趴姿眼高（匍匐贴地）
+const JUMP_V := 4.6             # 起跳竖直速度（跳高 ≈ V²/2G ≈ 0.92m——够不上 1.2m 掩体）
+const JUMP_G := 11.5            # 空中重力（m/s²；滞空 ≈0.8s）
 const PUSH_R := 0.5             # 障碍推出半径（onfoot 同款）
 const BASE_FOV := 75.0
 const RECOIL_FALL := 45.0       # 停火 0.25s 后每秒回落角度（度）
@@ -64,6 +68,10 @@ var ads := 0.0            # HDGuns 每帧写入（开镜过渡 0..1）
 var zoom := 1.0           # HDGuns 每帧写入（当前倍率，FOV=75/zoom）
 var sprinting := false
 var crouching := false
+var proning := false      # 趴下（Z 按住；匍匐慢移 + 眼高贴地，AI 眼位/胸位跟随）
+var airborne := false     # 跳跃滞空（true = pos.y 高于地面、重力整合中）
+var _jump_v := 0.0        # 竖直速度（起跳 +JUMP_V，空中每帧 -JUMP_G·dt）
+var _jump_prev := false   # Space 边沿检测
 var lean := 0.0            # 探头目标（-1 左 / 0 中 / +1 右，Q/E 按住）
 var lean_cur := 0.0        # 探头平滑值（向 lean 过渡；相机侧移/侧滚都吃它）
 
@@ -196,6 +204,9 @@ func enter(spawn: Vector3) -> void:
 	zoom = 1.0
 	sprinting = false
 	crouching = false
+	proning = false
+	airborne = false
+	_jump_v = 0.0
 	lean = 0.0
 	lean_cur = 0.0
 	pitch = 0.0
@@ -219,24 +230,31 @@ func update(dt: float) -> void:
 	if dead or cam == null:
 		return
 	_bob_t += dt * (2.2 if _speed > 0.1 else 0.8)
-	# 蹲（C 按住）：压眼高 + 减速；疾跑（Shift）只在移动且不蹲时生效
-	crouching = Input.is_physical_key_pressed(KEY_C)
+	# 蹲（C 按住）：压眼高 + 减速；趴（Z 按住）：眼高贴地 + 匍匐慢移（蹲/趴
+	# 互斥——趴优先）；疾跑（Shift）只在移动且不蹲不趴时生效
+	crouching = Input.is_physical_key_pressed(KEY_C) and not proning
+	proning = Input.is_action_pressed("hd_prone")
 	var mf := 0.0
 	var ms := 0.0
 	if Input.is_physical_key_pressed(KEY_W):
 		mf += 1.0
 	if Input.is_physical_key_pressed(KEY_S):
-		mf -= 1.0
+		ms -= 1.0
 	if Input.is_physical_key_pressed(KEY_D):
 		ms += 1.0
 	if Input.is_physical_key_pressed(KEY_A):
 		ms -= 1.0
 	var moving := mf != 0.0 or ms != 0.0
 	sprinting = Input.is_physical_key_pressed(KEY_SHIFT) and moving \
-			and not crouching
-	# 探头（Q/E 按住，疾跑时收头）：目标 ±1，lean_cur 平滑过渡（≈0.17s）
+			and not crouching and not proning
+	# 跳（Space 边沿）：站/蹲可跳，趴姿禁跳；滞空中不二段
+	var j_now := Input.is_action_pressed("hd_jump")
+	if j_now and not _jump_prev and not proning and not airborne and _jump_v <= 0.0:
+		_jump_v = JUMP_V
+	_jump_prev = j_now
+	# 探头（Q/E 按住，疾跑/趴姿收头）：目标 ±1，lean_cur 平滑过渡（≈0.17s）
 	var lean_t := 0.0
-	if not sprinting:
+	if not sprinting and not proning:
 		if Input.is_action_pressed("hd_lean_left"):
 			lean_t -= 1.0
 		if Input.is_action_pressed("hd_lean_right"):
@@ -257,9 +275,9 @@ func update(dt: float) -> void:
 	if lean_t == 0.0:
 		lean_cur = move_toward(lean_cur, 0.0, LEAN_SPEED * dt)
 	if moving:
-		# 常态步行 3.0 / Shift 疾跑 6.5 / 蹲再乘 0.45；斜向不超速
+		# 常态步行 3.0 / Shift 疾跑 6.5 / 蹲再乘 0.45 / 趴乘 0.35；斜向不超速
 		var spd := (RUN if sprinting else WALK) \
-				* (CROUCH_MUL if crouching else 1.0)
+				* (PRONE_MUL if proning else (CROUCH_MUL if crouching else 1.0))
 		var desired_speed := spd * clampf(Vector2(mf, ms).length(), 0.0, 1.0)
 		var fwd := Vector3(sin(yaw), 0, cos(yaw))
 		# 屏幕右 = 前向 × 上。onfoot 踩过的坑：写成 (cos,0,-sin) 是屏幕左
@@ -273,7 +291,20 @@ func update(dt: float) -> void:
 	pos += _move_velocity * dt
 	if _world != null:
 		_push_out_obstacles()
-		pos.y = _world.ground_height(pos.x, pos.z, pos.y)
+		# 竖直：跳/落整合（2026-12-27 用户「增加跳」）——空中不贴地吸附，
+		# 重力收腿落回地面才 snap；地面常态照旧直接采样贴地
+		var gh := float(_world.ground_height(pos.x, pos.z, pos.y))
+		if _jump_v > 0.0 or pos.y > gh + 0.02:
+			airborne = true
+			_jump_v -= JUMP_G * dt
+			pos.y += _jump_v * dt
+			if pos.y <= gh:
+				pos.y = gh   # 落地
+				_jump_v = 0.0
+				airborne = false
+		else:
+			pos.y = gh
+			airborne = false
 	# 图边界（HDData：340m 见方）。地图外独立空间（靶馆，e515451 迁图外、2026-12-26 定 (1100,1100)）
 	# 必须豁免：钳制曾把馆内出生的玩家每帧拽回地图角 (170,·,170)、相机跟飞
 	# ——靶馆室内景永远看不见（复验「幽灵活影+黑屏」的根因，诊断 diag 实证
@@ -285,10 +316,10 @@ func update(dt: float) -> void:
 	if not in_separate:
 		pos.x = clampf(pos.x, -HDData.MAP_HALF, HDData.MAP_HALF)
 		pos.z = clampf(pos.z, -HDData.MAP_HALF, HDData.MAP_HALF)
-	# 相机：眼高（蹲 0.95）+ 走动轻微点头
-	var eye_target := EYE_H_CROUCH if crouching else EYE_H
+	# 相机：眼高（趴 0.42 / 蹲 0.95 / 站 1.55）+ 走动轻微点头（空中不点头）
+	var eye_target := EYE_H_PRONE if proning else (EYE_H_CROUCH if crouching else EYE_H)
 	_eye_h = lerpf(_eye_h, eye_target, 1.0 - exp(-14.0 * dt))
-	var bob := sin(_bob_t) * 0.02 * minf(_speed, 1.0)
+	var bob := 0.0 if airborne else sin(_bob_t) * 0.02 * minf(_speed, 1.0)
 	# 相机：眼高（蹲 0.95）+ 走动轻微点头 + 探头侧移/压肩（沿屏幕右向量）
 	var lean_right := Vector3(-cos(yaw), 0, sin(yaw))
 	cam.position = pos + Vector3(0, _eye_h + bob - absf(lean_cur) * LEAN_EYE_DROP, 0) \
@@ -318,6 +349,12 @@ func heal(v: float) -> void:
 
 func eye_pos() -> Vector3:
 	return cam.global_position
+
+
+## 当前眼高（趴 0.42 / 蹲 0.95 / 站 1.55，含过渡值）——士兵 AI 的玩家眼位/
+## 胸位消费（趴下 = 更难被看见/被击中）；eye_pos 相机同源
+func eye_h() -> float:
+	return _eye_h
 
 
 ## 中弹：先过护甲（吸收 60%，吸多少扣多少护甲），余量扣血，归零判死（died 只发一次）

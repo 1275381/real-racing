@@ -257,6 +257,8 @@ func _register_inputs() -> void:
 		"hd_slot1": [KEY_1], "hd_slot2": [KEY_2], "hd_melee": [KEY_X],
 		"hd_reload": [KEY_R], "hd_interact": [KEY_F],
 		"hd_lean_left": [KEY_Q], "hd_lean_right": [KEY_E],
+		# 姿态（2026-12-27 用户「增加一个趴下的动作还有跳」）：Space 跳 / Z 按住趴
+		"hd_jump": [KEY_SPACE], "hd_prone": [KEY_Z],
 		# 检视（2026-11-20 MK4「极光魅影」「引擎启动检视」——考证 item5：端游
 		# 2026-11-20 用户点名「J 触发」——检视键定 KEY_J（第 1 轮验收曾
 		# 按「三角洲默认 I」纠偏，用户实测按 J 无反应后定回 J）；

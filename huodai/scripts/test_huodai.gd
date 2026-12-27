@@ -1826,7 +1826,7 @@ func _run() -> void:
 		main.targets.set_dummy_hp(300.0)
 		main.targets.reset_all()
 		var kn_t: Dictionary = main.targets._targets[2]
-		main.player.enter((kn_t["root"] as Node3D).position + Vector3(1.5, 1.55, 0))
+		main.player.enter((kn_t["root"] as Node3D).position + Vector3(1.5, 0, 0))
 		main.player.yaw = -PI * 0.5   # 面朝 -X（假人在西侧）
 		main.player.pitch = 0.0
 		main.player.update(0.016)
@@ -1841,7 +1841,7 @@ func _run() -> void:
 		# 弹药门曾把 ammo=-1 的刀分流进 start_reload（no-op）——实机按开火键
 		# 一刀都刺不出；回归直调 try_fire 绕过此门所以全绿。锁：走 Input 开火
 		# 全路径（press→update 边沿）刀刺必须掉血
-		main.player.enter((kn_t["root"] as Node3D).position + Vector3(1.5, 1.55, 0))
+		main.player.enter((kn_t["root"] as Node3D).position + Vector3(1.5, 0, 0))
 		main.player.yaw = -PI * 0.5
 		main.player.pitch = 0.0
 		main.player.update(0.016)
@@ -1863,7 +1863,7 @@ func _run() -> void:
 		main.targets.set_armor_lv(1)
 		main.targets.reset_all()
 		var kn_hold: Dictionary = main.targets._targets[2]
-		main.player.enter((kn_hold["root"] as Node3D).position + Vector3(1.5, 1.55, 0))
+		main.player.enter((kn_hold["root"] as Node3D).position + Vector3(1.5, 0, 0))
 		main.player.yaw = -PI * 0.5
 		main.player.pitch = 0.0
 		main.player.update(0.016)
@@ -1893,6 +1893,61 @@ func _run() -> void:
 		main.targets.set_dummy_hp(100.0)
 		main.soldiers.reset_all()
 	main.guns._equip("primary")
+
+	# 10d2. 姿态（2026-12-27 用户「增加一个趴下的动作还有跳」）：
+	#       跳（Space 边沿）：离地 ~0.9m、滞空 ~0.8s、落地回贴地、趴姿禁跳；
+	#       趴（Z 按住）：眼高 1.55→0.42、移速 ×0.35、AI 眼位/敌弹胸位跟随
+	#       （趴下 = 视线更低更难被看见/击中）；空中散布 ×2 在 guns 侧消费
+	for f in 60:   # 先落稳：上一段摆位若留有下坠/空中态，重力收腿回地面
+		main.player.update(1.0 / 60.0)
+	var st_floor: float = main.player.pos.y
+	main.player.update(1.0 / 60.0)   # 松键基线（hd_jump 边沿干净）
+	Input.action_press("hd_jump")
+	main.player.update(1.0 / 60.0)
+	var st_air: bool = main.player.airborne
+	var st_peak := 0.0   # 峰高在全程滞空里取最大（首帧只有 ~0.08）
+	for f in 56:   # 滞空 ≈0.8s = 48 帧，56 帧必落地
+		main.player.update(1.0 / 60.0)
+		st_peak = maxf(st_peak, main.player.pos.y - st_floor)
+	Input.action_release("hd_jump")
+	main.player.update(1.0 / 60.0)
+	check("跳：Space 起跳离地（滞空态）+ 峰高 ~0.9m 够不上掩体（<1.2m）+ 落地回贴地",
+		st_air and st_peak > 0.5 and st_peak < 1.2
+			and absf(main.player.pos.y - st_floor) < 0.02
+			and not main.player.airborne,
+		"air=%s peak=%.2f end_y=%.2f" % [str(st_air), st_peak, main.player.pos.y])
+	# 趴：Z 按住 → 眼高贴地；AI 眼位跟随（_peye 用玩家真实眼高）
+	Input.action_press("hd_prone")
+	for f in 30:   # 眼高过渡 ≈0.3s 收敛
+		main.player.update(1.0 / 60.0)
+	check("趴下：Z 按住进入趴姿、眼高贴地 0.42、AI 眼位跟随",
+		main.player.proning and absf(main.player.eye_h() - 0.42) < 0.05
+			and absf(main.soldiers._peye().y
+				- (main.player.pos.y + main.player.eye_h())) < 0.01,
+		"pron=%s eye=%.2f peye=%.2f/%.2f" % [str(main.player.proning),
+			main.player.eye_h(), main.soldiers._peye().y,
+			main.player.pos.y + main.player.eye_h()])
+	# 趴姿禁跳 + 趴姿移速（×0.35）：物理 W 注入走真实键状态
+	var ev_w: InputEventKey = InputEventKey.new()
+	ev_w.physical_keycode = KEY_W
+	ev_w.pressed = true
+	Input.parse_input_event(ev_w)
+	Input.action_press("hd_jump")
+	for f in 6:
+		main.player.update(1.0 / 60.0)
+	check("趴姿：禁跳（滞空不触发）+ 匍匐慢移（≤ 站姿步速 ×0.45）",
+		not main.player.airborne and main.player._speed <= 3.0 * 0.35 + 0.15,
+		"air=%s spd=%.2f" % [str(main.player.airborne), main.player._speed])
+	Input.action_release("hd_jump")
+	var ev_w2: InputEventKey = InputEventKey.new()
+	ev_w2.physical_keycode = KEY_W
+	ev_w2.pressed = false
+	Input.parse_input_event(ev_w2)
+	Input.action_release("hd_prone")
+	for f in 30:
+		main.player.update(1.0 / 60.0)
+	check("松 Z 起身：眼高回站姿", absf(main.player.eye_h() - 1.55) < 0.05
+		and not main.player.proning, "eye=%.2f" % main.player.eye_h())
 
 	# 10e. 视效动画（2026-11-03 用户「机枪弹链真实滑动 / 狙击枪抛壳」）
 	#      a) 弹链棘轮：m3 开火 → 滑动条存在、目标偏移 +1 链距、走满回跳有界

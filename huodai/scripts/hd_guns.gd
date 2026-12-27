@@ -3252,6 +3252,8 @@ func try_fire() -> void:
 	var base_dir: Vector3 = -player.cam.global_transform.basis.z
 	var wear_mul := _dur_mul()
 	var spread: float = float(_g.get("spread", 0.0)) * lerpf(1.0, ADS_SPREAD, _ads) * wear_mul
+	if player.airborne:
+		spread *= 2.0   # 空中（跳射）散布大增——跳是闪避不是输出姿势
 	var max_r: float = float(_g.get("range", 250.0))
 	var dmg: float = float(_g.get("dmg", 20.0))
 	# 弹种（2026-11-01 双头弹：pellets 覆盖枪默认——双弹头走霰弹枪多射线链）
