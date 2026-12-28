@@ -1959,10 +1959,10 @@ func _run() -> void:
 	check("翻滚：长按触发 + 闪避帧生效", main.player.rolling and main.player.dodge)
 	# 位移全程量法：触发帧抓起点（触发发生在长按循环中段，事后抓起点只剩残段）
 	var st0: Vector2 = Vector2(main.player.pos.x, main.player.pos.z)
-	for f in 30:   # 翻滚余程（0.45s = 27 帧）
+	for f in 40:   # 翻滚余程（0.5s = 30 帧）
 		main.player.update(1.0 / 60.0)
 	var d_roll: float = Vector2(main.player.pos.x, main.player.pos.z).distance_to(st0)
-	check("翻滚位移 ~2.8m 且结束（翻滚帧清空）", d_roll > 1.2 and d_roll < 4.0
+	check("翻滚位移 ~4m 且结束（翻滚帧清空）", d_roll > 1.5 and d_roll < 5.0
 		and not main.player.rolling and not main.player.dodge,
 		"%.1fm" % d_roll)
 	check("翻滚后冷却在走", main.player.roll_cd_left() > 3.0)
