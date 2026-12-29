@@ -195,9 +195,9 @@ func update(_dt: float, player_pos: Vector3, pressed: bool) -> void:
 				str(def2["room"]), str(def2["key"])], 0.0)
 
 
-## 背包里对应钥匙的 uid（"" = 没带）
+## 背包/胸挂里对应钥匙的 uid（"" = 没带；2026-12-29 网格化：胸挂与背包同权）
 func _key_uid(lock_id: String) -> String:
-	for it in _loot.backpack:
+	for it in _loot.backpack + _loot.rig:
 		if str((it as Dictionary).get("key", "")) == lock_id:
 			return str((it as Dictionary).get("uid", ""))
 	return ""
