@@ -2753,6 +2753,26 @@ func _run() -> void:
 		"cash=%d ammo=%d（125+30=155）" % [main.stash.cash, main.stash.ammo_of("rifle")])
 	var st3 := HDStash.new()
 	check("购弹存档往返", st3.ammo_inv.get("rifle", -1) == 155)
+	# 购弹双表零缺键（2026-12-29 用户「awm 的子弹买不了」实锤：AMMO_PRICE
+	# 漏 awm/fs12——buy_ammo 按表拦截静默拒，交易行还误报「现金不足」）：
+	# 全枪册（不含近战 MELEE/大战场配发 BATTLE_GUNS，不进商店）每把枪
+	# AMMO_PRICE + RESERVE 双表必须在表；awm/fs12 实弹买得动
+	var ammo_missing: Array = []
+	for gd0 in Guns.GUNS:
+		var gd: String = str(gd0["id"])
+		if not (HDData.AMMO_PRICE as Dictionary).has(gd) \
+				or not (HDData.RESERVE as Dictionary).has(gd):
+			ammo_missing.append(gd)
+	check("全枪册购弹双表零缺键（AMMO_PRICE + RESERVE）", ammo_missing.is_empty(),
+		str(ammo_missing))
+	main.stash.cash = 99999
+	var awm_ammo0: int = main.stash.ammo_of("awm")
+	check("AWM 子弹买得动（30/发 ×30 = ₵900）", main.stash.buy_ammo("awm", 30)
+		and main.stash.ammo_of("awm") == awm_ammo0 + 30,
+		"cash=%d ammo=%d→%d" % [main.stash.cash, awm_ammo0, main.stash.ammo_of("awm")])
+	var fs_ammo0: int = main.stash.ammo_of("fs12")
+	check("FS-12 子弹买得动（15/发 ×30 = ₵450）", main.stash.buy_ammo("fs12", 30)
+		and main.stash.ammo_of("fs12") == fs_ammo0 + 30)
 
 	# 21. 首次礼物只送一次：抹键后首读=满额礼物；改小再读不再回礼
 	main.stash.ammo_inv.erase("vector")

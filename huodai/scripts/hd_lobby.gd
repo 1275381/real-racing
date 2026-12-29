@@ -2516,12 +2516,18 @@ func _cycle_ammo_tier() -> void:
 ## 空格 /「购 N 发」钮（交易行③区）：按当前挡位给选中枪买极致备弹
 ## （现金不足拦截提示，照购枪款；键盘入口由 handle_key 分级守卫把关——只在③区内消费）
 func _buy_ammo_for(gid: String) -> void:
+	# 失败提示如实报因（2026-12-29 用户「awm 的子弹买不了」：AMMO_PRICE 缺键
+	# 时 buy_ammo 静默拒，旧提示一律写「现金不足」误导成钱的问题）
+	if not (HDData.AMMO_PRICE as Dictionary).has(gid):
+		show_hint("「%s」不在购弹表 —— 数据缺键（ buy_ammo 按表拦截）"
+				% String(Guns.gun_by_id(gid).get("name", gid)))
+		return
 	if _stash.buy_ammo(gid, _ammo_tier_n()):
 		show_hint("已购 %s ×%d 发（₵%s）" % [String(Guns.gun_by_id(gid).get("name", gid)),
 				_ammo_tier_n(), _fmt(_ammo_tier_n() * _to_int(HDData.AMMO_PRICE.get(gid, 0)))])
 	else:
-		show_hint("现金不足 —— %s %d 发需 ₵%s" % [gid, _ammo_tier_n(),
-				_fmt(_ammo_tier_n() * _to_int(HDData.AMMO_PRICE.get(gid, 0)))])
+		show_hint("现金不足 —— %s %d 发需 ₵%s" % [String(Guns.gun_by_id(gid).get("name", gid)),
+				_ammo_tier_n(), _fmt(_ammo_tier_n() * _to_int(HDData.AMMO_PRICE.get(gid, 0)))])
 
 
 ## 握把循环（2026-10-27）：下一档未购现场买（钱不够提示）、已购直接换装、
