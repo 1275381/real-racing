@@ -4,13 +4,15 @@ extends Node3D
 ## 每个容器点生成一个箱体（crate.glb 或程序化箱体）+ 顶部琥珀色未搜指示灯
 ## （呼吸辉光，15-20m 外靠光点找箱子）；2.2m 内最近未搜容器出「按住 F 搜索」
 ## 提示，按住 1.8s 开箱 → HDData.roll_loot(world.zone_at(...)) 按分区 roll 品质，
-## 背包(12 格)未满入包 emit picked；已搜容器灯灭盖开。
+## 背包未满（网格 first-fit 放得下）入包 emit picked；已搜容器灯灭盖开。
 ## 驱动链与网页版一致：本模块不监听键盘，interact_held 由上层每帧喂入。
 ## 2026-10 改进方案第 1/5 节：
 ##   安全箱 secure（secure_cap 格，阵亡保留，main 按 stash.secure_slots 设）；
-##   地面物品 _ground：背包弃件丢在脚下、满包开箱的落选件也落地，F 可再捡；
-##   满包开箱 = 新件比背包最便宜的一件值钱就自动交换（旧件落地），否则新件落地
-##   ——旧版满包直接把 roll 出的东西销毁。
+##   地面物品 _ground：背包弃件丢在脚下、满包开箱的落选件也落地，F 可再捡
+##   （再早的旧版满包直接把 roll 出的东西销毁）。
+## 2026-12-29 三角洲式网格化：背包/胸挂/安全箱三容器全按格（w×h 占格、x/y
+##   锚格，HDData.grid_* 纯函数）；满包自动交换改「逐件逐出+价值守卫」——
+##   旧版只比最便宜单件（多格大件永远换不进）。
 
 signal prompt(text: String, progress: float)   # 每帧发（无目标发 ("",0)）
 signal picked(item: Dictionary)
@@ -53,9 +55,14 @@ const AIRDROP_LAMP := Color(0.75, 0.45, 1.0)   # 空投箱指示灯：紫（紫�
 const CRATE_PATH := "res://assets/battle/props/crate.glb"
 const CRATE_DIM := 1.02
 
-var backpack: Array = []         # {uid,name,rarity,value,icon}
-var secure: Array = []           # 安全箱（阵亡保留）
+var backpack: Array = []         # {uid,name,rarity,value,icon,w,h,x,y}（网格化：x/y=容器本地锚格）
+var secure: Array = []           # 安全箱（阵亡保留；格数 secure_cap，形状 HDData.secure_dims）
 var secure_cap: int = HDData.SECURE_BASE
+var rig: Array = []              # 胸挂（副容器：与背包分栏并列互不嵌套；钥匙/物资同权可用）
+var bp_gw := 4                   # 背包网格宽高（开局 main 经 set_loadout 按 stash 装备档注入）
+var bp_gh := 3
+var rig_gw := 4                  # 胸挂网格宽高
+var rig_gh := 2
 
 var _ground: Array = []          # 地面物品 {item, pos, node}
 var _ground_i := -1              # 当前提示的地面物品下标
@@ -134,17 +141,108 @@ func drain_secure() -> Array:
 	return out
 
 
-## 当前随身价值（背包 + 安全箱）
+## 取走全部胸挂内容并清空（撤离入库/死亡入库共用——胸挂与背包同权）
+func drain_rig() -> Array:
+	var out: Array = rig.duplicate()
+	rig.clear()
+	return out
+
+
+## 当前随身价值（背包 + 安全箱 + 胸挂）
 func bag_value() -> int:
 	var sum := 0
-	for it in backpack + secure:
+	for it in backpack + secure + rig:
 		sum += int(float((it as Dictionary).get("value", 0)))
 	return sum
 
 
+## ---- 网格容器（2026-12-29 三角洲式网格化）----
+
+## 开局注入装备档（main._start_mission 在 reset_all 后调：stash.backpack_dims/rig_dims）
+func set_loadout(bag_dim: Vector2i, rig_dim: Vector2i) -> void:
+	bp_gw = maxi(1, bag_dim.x)
+	bp_gh = maxi(1, bag_dim.y)
+	rig_gw = maxi(1, rig_dim.x)
+	rig_gh = maxi(1, rig_dim.y)
+
+
+## 容器名 → 内容数组（非法名回空数组：idx 越界恒 false）
+func _zone_arr(zone: String) -> Array:
+	match zone:
+		"bag":
+			return backpack
+		"rig":
+			return rig
+		"sec":
+			return secure
+	return []
+
+
+## 容器名 → 网格形状（安全箱按格数推——cells==slots 与扩容链解耦）
+func _zone_dims(zone: String) -> Vector2i:
+	if zone == "rig":
+		return Vector2i(rig_gw, rig_gh)
+	if zone == "sec":
+		return HDData.secure_dims(secure_cap)
+	return Vector2i(bp_gw, bp_gh)
+
+
+## first-fit 网格入库（锚格盖章 w/h/x/y；满/形状不通 false——拾取/交换链单一入口）
+func _grid_add(arr: Array, gw: int, gh: int, it: Dictionary) -> bool:
+	var d := HDData.item_dims(it)
+	var spot: Dictionary = HDData.grid_place(gw, gh, arr, d.x, d.y)
+	if not bool(spot["ok"]):
+		return false
+	it["w"] = d.x
+	it["h"] = d.y
+	it["x"] = int(spot["x"])
+	it["y"] = int(spot["y"])
+	arr.append(it)
+	return true
+
+
+## first-fit 入背包
+func try_add_bag(it: Dictionary) -> bool:
+	return _grid_add(backpack, bp_gw, bp_gh, it)
+
+
+## first-fit 入胸挂
+func try_add_rig(it: Dictionary) -> bool:
+	return _grid_add(rig, rig_gw, rig_gh, it)
+
+
+## 背包占用格数 / 容量格数 / 形状能否放下（HUD pips 口径=格非件）
+func bag_used() -> int:
+	return HDData.grid_used_cells(backpack)
+
+
+func bag_cap() -> int:
+	return bp_gw * bp_gh
+
+
+func bag_can_fit(it: Dictionary) -> bool:
+	var d := HDData.item_dims(it)
+	return HDData.grid_can_fit(bp_gw, bp_gh, backpack, d.x, d.y)
+
+
+## 胸挂占用/容量格数
+func rig_used() -> int:
+	return HDData.grid_used_cells(rig)
+
+
+func rig_cap() -> int:
+	return rig_gw * rig_gh
+
+
 ## 背包弃件 / 安全箱取出丢地：from_secure 选列表，idx 越界忽略；落在 at 附近地面
+## （兼容薄壳：Tab 新链走 drop_from(zone,…)）
 func drop_item(from_secure: bool, idx: int, at: Vector3) -> Dictionary:
-	var lst: Array = secure if from_secure else backpack
+	return drop_from("sec" if from_secure else "bag", idx, at)
+
+
+## 按容器名丢件到地面（zone ∈ "bag"/"rig"/"sec"）；返回被丢件（越界 {}）
+func drop_from(zone: String, idx: int, at: Vector3) -> Dictionary:
+	var lst := _zone_arr(zone)
 	if idx < 0 or idx >= lst.size():
 		return {}
 	var it: Dictionary = lst[idx]
@@ -153,33 +251,81 @@ func drop_item(from_secure: bool, idx: int, at: Vector3) -> Dictionary:
 	return it
 
 
-## 背包 ⇄ 安全箱：目标满则拒绝（false）
+## 背包 ⇄ 安全箱（兼容薄壳：Tab 新链走 transfer）
 func move_secure(from_secure: bool, idx: int) -> bool:
-	var src: Array = secure if from_secure else backpack
-	var dst: Array = backpack if from_secure else secure
-	var cap := HDData.BACKPACK_MAX if from_secure else secure_cap
-	if idx < 0 or idx >= src.size() or dst.size() >= cap:
+	return transfer("sec" if from_secure else "bag", idx,
+			"bag" if from_secure else "sec")
+
+
+## 容器间移件（zone ∈ "bag"/"rig"/"sec"；first-fit 找锚格；安全箱按
+## secure_dims 形状——格数语义 cells==slots 与扩容链解耦）：放不下 false、
+## 源容器原样
+func transfer(from_zone: String, idx: int, to_zone: String) -> bool:
+	if from_zone == to_zone:
 		return false
-	dst.append(src[idx])
+	var src := _zone_arr(from_zone)
+	var dst := _zone_arr(to_zone)
+	if idx < 0 or idx >= src.size():
+		return false
+	var it: Dictionary = src[idx]
+	var d := HDData.item_dims(it)
+	var dims := _zone_dims(to_zone)
+	var spot: Dictionary = HDData.grid_place(dims.x, dims.y, dst, d.x, d.y)
+	if not bool(spot["ok"]):
+		return false
 	src.remove_at(idx)
+	it["w"] = d.x
+	it["h"] = d.y
+	it["x"] = int(spot["x"])
+	it["y"] = int(spot["y"])
+	dst.append(it)
 	return true
 
 
-## 用掉背包里一件指定物资（按 use 键匹配，取第一件）；没有返回 false
-func consume(kind: String) -> bool:
-	for i in backpack.size():
-		if str((backpack[i] as Dictionary).get("use", "")) == kind:
-			backpack.remove_at(i)
-			return true
+## Tab 拖放：from_zone 第 idx 件精确摆到 to_zone 的 (x,y) 锚格（越界/占格全查；
+## 失败 false 源容器原位原样——HUD 就地放回 + 提示；同容器内挪位也走这里，
+## 先摘再验：目标格与自身的旧占格不相交）
+func place_item(from_zone: String, idx: int, to_zone: String, x: int, y: int) -> bool:
+	var src := _zone_arr(from_zone)
+	var dst := _zone_arr(to_zone)
+	if idx < 0 or idx >= src.size():
+		return false
+	var it: Dictionary = src[idx]
+	var d := HDData.item_dims(it)
+	var dims := _zone_dims(to_zone)
+	src.remove_at(idx)
+	if not HDData.grid_fits_at(dims.x, dims.y, dst, x, y, d.x, d.y):
+		src.insert(idx, it)   # 原位放回（保序，x/y 原锚格不动）
+		return false
+	it["w"] = d.x
+	it["h"] = d.y
+	it["x"] = x
+	it["y"] = y
+	dst.append(it)
+	return true
+
+
+## 用掉一件指定物资（按 use 键匹配）：扫描序 prefer_zone 最先（Tab 的 U 精确扣
+## 选中容器件），缺省背包→胸挂（快捷键 3/4/5/6 优先扣背包）；没有返回 false
+func consume(kind: String, prefer_zone: String = "") -> bool:
+	var order: Array = [backpack, rig]
+	if prefer_zone == "rig":
+		order = [rig, backpack]
+	for lst in order:
+		var arr: Array = lst
+		for i in arr.size():
+			if str((arr[i] as Dictionary).get("use", "")) == kind:
+				arr.remove_at(i)
+				return true
 	return false
 
 
-## 背包里各物资件数 {kind: n}
+## 身上各物资件数 {kind: n}（背包+胸挂合计——快捷键与 HUD 物资行口径）
 func use_counts() -> Dictionary:
 	var out := {}
 	for k in HDData.USE_KEYS:
 		out[k] = 0
-	for it in backpack:
+	for it in backpack + rig:
 		var u := str((it as Dictionary).get("use", ""))
 		if out.has(u):
 			out[u] = int(out[u]) + 1
@@ -239,12 +385,15 @@ func add_drop_box(pos: Vector3, tier: String) -> int:
 	return _containers.size() - 1
 
 
-## 按 uid 从背包取出一件（开锁消耗钥匙用；不在背包/安全箱返回 false）
+## 按 uid 从身上取出一件（开锁消耗钥匙用；背包+胸挂同扫——钥匙溢到胸挂
+## 仍可消耗，hd_locks._key_uid 同口径）；不在身上返回 false
 func take_item(uid: String) -> bool:
-	for i in backpack.size():
-		if str((backpack[i] as Dictionary).get("uid", "")) == uid:
-			backpack.remove_at(i)
-			return true
+	for lst in [backpack, rig]:
+		var arr: Array = lst
+		for i in arr.size():
+			if str((arr[i] as Dictionary).get("uid", "")) == uid:
+				arr.remove_at(i)
+				return true
 	return false
 
 
@@ -277,6 +426,7 @@ func reset_all() -> void:
 		(c["lamp"] as MeshInstance3D).visible = true
 	backpack.clear()
 	secure.clear()
+	rig.clear()
 	for g in _ground:
 		(g["node"] as Node3D).queue_free()
 	_ground.clear()
@@ -510,10 +660,10 @@ func _update_search(dt: float, player_pos: Vector3, interact_held: bool) -> void
 			_progress = 0.0
 		var it: Dictionary = _ground[gi]["item"]
 		var txt := "按住 F 拾取 %s（₵%d）" % [String(it.get("name", "")), int(float(it.get("value", 0)))]
-		if backpack.size() >= HDData.BACKPACK_MAX:
-			var ci := cheapest_idx()
-			txt = "背包已满 · 按住 F 用 %s 换下 %s" % [String(it.get("name", "")),
-					String((backpack[ci] as Dictionary).get("name", ""))]
+		var gdims := HDData.item_dims(it)
+		if not HDData.grid_can_fit(bp_gw, bp_gh, backpack, gdims.x, gdims.y):
+			# 多件逐出语义（2026-12-29 网格化）：换位可能逐出多件，提示不再指名单件
+			txt = "背包已满 · 按住 F 拾取将自动腾格（放不下的旧件落地可捡回）"
 		if interact_held:
 			_progress = minf(_progress + dt / GROUND_TIME, 1.0)
 			if _progress >= 1.0:
@@ -559,8 +709,9 @@ func _update_search(dt: float, player_pos: Vector3, interact_held: bool) -> void
 	prompt.emit("按住 F 搜索 %s" % String(cc["name"]), _progress)
 
 
-## 开箱：灯灭盖开 → 按分区 roll（阵亡补给盒 rolls 件连开）；背包未满入包；满包则与最便宜
-## 一件比价——新件更值钱就交换（旧件落地），否则新件落在箱前地上（可再捡）
+## 开箱：灯灭盖开 → 按分区 roll（阵亡补给盒 rolls 件连开）；背包未满 first-fit
+## 入包；满包走「逐件逐出+价值守卫」自动交换（旧件全部落地），不值则新件落在
+## 箱前地上（可再捡）——见 _swap_in
 func _open(i: int, player_pos: Vector3 = Vector3.INF) -> void:
 	var c: Dictionary = _containers[i]
 	c["searched"] = true
@@ -573,11 +724,14 @@ func _open(i: int, player_pos: Vector3 = Vector3.INF) -> void:
 	var zone := String(_world.zone_at(pos.x, pos.z))
 	searched.emit(cls, zone)   # 合同推进（玩家路径专属——搜刮者 npc_take 不走 _open）
 	var drop_at: Vector3 = pos if player_pos == Vector3.INF else player_pos
-	# 额外物资（武器箱/医疗箱多出）：有空位进包，没空位落在脚下
+	# 额外物资（武器箱/医疗箱多出）：入包后仍留 ≥1 空格才进包（给主 roll 留位），
+	# 否则落在脚下——旧「size < MAX-1」的网格口径（格数制）
 	var bonus := HDData.roll_bonus(String(c.get("cls", "crate")))
 	if not bonus.is_empty():
-		if backpack.size() < HDData.BACKPACK_MAX - 1:
-			backpack.append(bonus)
+		var bdims := HDData.item_dims(bonus)
+		if HDData.grid_can_fit(bp_gw, bp_gh, backpack, bdims.x, bdims.y) \
+				and HDData.grid_free_cells(bp_gw, bp_gh, backpack) - bdims.x * bdims.y >= 1:
+			try_add_bag(bonus)
 			picked.emit(bonus)
 		else:
 			_spawn_ground(bonus, drop_at)
@@ -593,28 +747,20 @@ func _open(i: int, player_pos: Vector3 = Vector3.INF) -> void:
 		_give(item, drop_at)
 
 
-## 一件战利品入包：未满直入；满包与最便宜一件比价换装（旧件落地），
-## 不值则新件落地（可再捡）
+## 一件战利品入包：first-fit 未满直入；满包走「逐件逐出+价值守卫」自动交换
+## ——候选按价值升序（同价按下标升序，确定性）逐个加入逐出集 E，每加一件查
+## 余格能否放下新件；首次放得下且新件价值 > E 总价值才成交（E 全部落地、
+## 每件一条 notice），否则回滚不逐出、新件落地（可再捡）。
+## E=单件时（1×1 换 1×1）与旧「最便宜单件比价」行为完全一致
 func _give(item: Dictionary, drop_at: Vector3) -> void:
-	if backpack.size() < HDData.BACKPACK_MAX:
-		backpack.append(item)
+	if _swap_in(item, drop_at):
 		picked.emit(item)
-		return
-	var ci := cheapest_idx()
-	var old: Dictionary = backpack[ci]
-	if float(item.get("value", 0)) > float(old.get("value", 0)):
-		backpack[ci] = item
-		_spawn_ground(old, drop_at)
-		picked.emit(item)
-		notice.emit("背包已满 · 换下 %s（₵%d，已丢在脚下）" % [String(old.get("name", "")),
-				int(float(old.get("value", 0)))], NOTICE_COL)
 	else:
 		_spawn_ground(item, drop_at)
-		notice.emit("背包已满 · %s（₵%d）不如包里的值钱，留在地上" % [String(item.get("name", "")),
-				int(float(item.get("value", 0)))], NOTICE_COL)
 
 
-## 拾取地面物品：背包有空直接入包；满包与最便宜一件交换（旧件落在原处）
+## 拾取地面物品：背包有空直接入包；满包同「逐件逐出+价值守卫」
+## （被换下的落在原拾取点；守卫拒换则原样留在地上不销毁）
 func _pick_ground(gi: int) -> void:
 	var g: Dictionary = _ground[gi]
 	var it: Dictionary = g["item"]
@@ -623,16 +769,60 @@ func _pick_ground(gi: int) -> void:
 	_ground.remove_at(gi)
 	_ground_i = -1
 	_progress = 0.0
-	if backpack.size() < HDData.BACKPACK_MAX:
-		backpack.append(it)
+	if _swap_in(it, gpos):
+		picked.emit(it)
 	else:
-		var ci := cheapest_idx()
-		var old: Dictionary = backpack[ci]
-		backpack[ci] = it
-		_spawn_ground(old, gpos)
-		notice.emit("换下 %s（₵%d，留在地上）" % [String(old.get("name", "")),
-				int(float(old.get("value", 0)))], NOTICE_COL)
-	picked.emit(it)
+		_spawn_ground(it, gpos)
+
+
+## 满包自动交换共用体：入包成功（直入或交换）true；不放 false（调用方落地）。
+## 逐出序=价值升序同价下标升序（回归断言锁这个确定性 tie-break）
+func _swap_in(item: Dictionary, drop_at: Vector3) -> bool:
+	if try_add_bag(item):
+		return true
+	var d := HDData.item_dims(item)
+	var new_v := float(item.get("value", 0))
+	var order: Array = []
+	for i in backpack.size():
+		order.append(i)
+	order.sort_custom(func(a: int, b: int) -> bool:
+		var va := float((backpack[a] as Dictionary).get("value", 0))
+		var vb := float((backpack[b] as Dictionary).get("value", 0))
+		if va != vb:
+			return va < vb
+		return a < b)
+	var evict: Array = []      # 逐出集（backpack 下标，价值升序逐个加入）
+	var evict_v := 0.0
+	var fits := false
+	for oi in order:
+		var ei := int(oi)
+		evict.append(ei)
+		evict_v += float((backpack[ei] as Dictionary).get("value", 0))
+		var rest: Array = []
+		for j in backpack.size():
+			if not evict.has(j):
+				rest.append(backpack[j])
+		if HDData.grid_can_fit(bp_gw, bp_gh, rest, d.x, d.y):
+			fits = true
+			break
+	if not fits:
+		notice.emit("背包已满 · %s（₵%d）放不下，留在地上" % [String(item.get("name", "")),
+				int(new_v)], NOTICE_COL)
+		return false
+	if new_v <= evict_v:
+		notice.emit("背包已满 · %s（₵%d）不如包里的值钱，留在地上" % [String(item.get("name", "")),
+				int(new_v)], NOTICE_COL)
+		return false
+	for j in range(backpack.size() - 1, -1, -1):   # 下标从大到小删，免移位
+		if evict.has(j):
+			var old: Dictionary = backpack[j]
+			_spawn_ground(old, drop_at)
+			notice.emit("背包已满 · 换下 %s（₵%d，已丢在脚下）" % [String(old.get("name", "")),
+					int(float(old.get("value", 0)))], NOTICE_COL)
+			backpack.remove_at(j)
+	if not try_add_bag(item):   # fits 已验证必然放得下；兜底落地防凭空消失
+		_spawn_ground(item, drop_at)
+	return true
 
 
 ## 地面物品外观：帆布小包 + 顶部品质色发光条（远处靠色条认品质）

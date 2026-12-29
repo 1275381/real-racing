@@ -168,6 +168,7 @@ func _ready() -> void:
 	hud.inv_use.connect(_on_inv_use)
 	hud.inv_drop.connect(_on_inv_drop)
 	hud.inv_move.connect(_on_inv_move)
+	hud.inv_place_item.connect(_on_inv_place_item)   # Tab 拖放精确锚（网格化新增第五链）
 	# 靶场平板（2026-11-01 用户定案：射击台桌面平板 F 开、鼠标拖调数据）
 	hud.pad_dist.connect(func(v: float): targets.set_range_dist(v))
 	hud.pad_mover.connect(func(v: float): targets.set_mover_dist(v))
@@ -427,6 +428,10 @@ func _start_mission(loadout: Dictionary) -> void:
 	soldiers.reset_all()
 	loot.reset_all()
 	loot.secure_cap = stash.secure_slots
+	# 装备档网格形状进局（终审 R2：买 bp5 6×6 局内容量必须生效——缺此调用
+	# loot 恒默认 4×3/4×2，与 HUD show_inventory 画的 stash 形状失配）
+	loot.set_loadout(stash.backpack_dims(), stash.rig_dims())
+	hud.set_inv_dims(stash.backpack_dims(), stash.rig_dims())
 	hud.hide_inventory()
 	targets.reset_all()
 	thrower.reset_all()   # 投掷物清场（阶段 D；库存件数在 stash 不动）
@@ -474,7 +479,8 @@ func _start_mission(loadout: Dictionary) -> void:
 	hud.set_score_visible(false)   # 计分条只属于靶场
 	hud.set_danger(false)
 	hud.set_extract(0.0, 1.0)
-	hud.set_backpack(0, HDData.BACKPACK_MAX, 0, loot.secure_cap)
+	hud.set_backpack(loot.bag_used(), loot.bag_cap(), loot.secure.size(), loot.secure_cap,
+			loot.rig_used(), loot.rig_cap())
 	# 开局简报卡组（2026-10-24 用户定案「开局内容分小卡片、去口水话」）：
 	# 撤离/天气/合同/风险 各一张短句卡，右上角 12s——替代旧三连长 toast
 	hud.show_briefing(_briefing_cards())
@@ -530,7 +536,7 @@ func _inject_keycards() -> void:
 		var lid := str(ld["id"])
 		for k0 in stash.keycards_of(lid):
 			kc_i += 1
-			loot.backpack.append({"uid": "kc_%s_%d" % [lid, Time.get_ticks_msec() + kc_i],
+			_inject_carry({"uid": "kc_%s_%d" % [lid, Time.get_ticks_msec() + kc_i],
 					"name": str(ld["key"]), "icon": "钥匙", "rarity": 3,
 					"value": HDData.KEY_VALUE, "key": lid})
 	stash.keycards = {}
@@ -546,10 +552,21 @@ func _inject_consumables() -> void:
 			cs_i += 1
 			var c: Dictionary = HDData.make_consumable(kind)
 			c["uid"] = "%s_cs%d" % [str(c["uid"]), cs_i]
-			loot.backpack.append(c)
+			_inject_carry(c)
 	if not stash.consumables.is_empty():
 		stash.consumables = {}
 		stash.save()
+
+
+## 开局注入单件（终审 R2：裸 append 无 w/h/x/y——N 件全叠 (0,0) 互占，
+## grid 容量虚估可超载、HUD 网格叠画）。契约链：背包 first-fit → 胸挂 →
+## 兜底落地（包/挂全满时落地不丢，落地件走近仍可捡）
+func _inject_carry(it: Dictionary) -> void:
+	if loot.try_add_bag(it):
+		return
+	if loot.try_add_rig(it):
+		return
+	loot._spawn_ground(it, player.pos)
 
 func _enter_range() -> void:
 	# 从实战转靶场（暂停菜单「2 重开靶场」）= 放弃行动，视同阵亡（装备与背包丢失）；
@@ -653,6 +670,7 @@ func _lose_raid() -> Dictionary:
 	_apply_wear()
 	var bag_v := 0
 	var bag := loot.drain()
+	bag.append_array(loot.drain_rig())   # 胸挂内容物计入阵亡损失明细（本体阵亡丢弃语义不变）
 	for it in bag:
 		bag_v += int(float((it as Dictionary).get("value", 0)))
 	var kept := loot.drain_secure()
@@ -735,6 +753,7 @@ func _win_raid(via: String = "main") -> void:
 	hud.hide_inventory()
 	var value := float(loot.bag_value())
 	var bag := loot.drain()
+	bag.append_array(loot.drain_rig())   # 胸挂与背包同权入库（终审 R2：缺此胸挂内容物直接丢失）
 	bag.append_array(loot.drain_secure())
 	var n := stash.deposit(bag)
 	_reclaim_ammo()   # 撤离：战利品入库 + 剩余备弹写回库存
@@ -1178,7 +1197,8 @@ func _step_tut(dt: float) -> void:
 
 func _on_loot_picked(item: Dictionary) -> void:
 	_tut_advance(0)
-	hud.set_backpack(loot.backpack.size(), HDData.BACKPACK_MAX, loot.secure.size(), loot.secure_cap)
+	hud.set_backpack(loot.bag_used(), loot.bag_cap(), loot.secure.size(), loot.secure_cap,
+			loot.rig_used(), loot.rig_cap())
 	var col: Color = HDData.RARITY[int(item.get("rarity", 0))]["color"]
 	hud.feed("拾取 %s %s +₵%d" % [item.get("icon", ""), item.get("name", ""), int(item.get("value", 0))], col)
 
@@ -1186,7 +1206,8 @@ func _on_loot_picked(item: Dictionary) -> void:
 ## 打开时世界照常运转（敌人照打），玩家原地不动、不能开火——整理背包是有风险的
 func _open_inventory() -> void:
 	hud.set_prompt("", 0.0)
-	hud.show_inventory(loot.backpack, loot.secure, loot.secure_cap)
+	hud.show_inventory(loot.backpack, loot.rig, loot.secure, loot.secure_cap,
+			stash.backpack_dims(), stash.rig_dims())
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 
 func _close_inventory() -> void:
@@ -1194,24 +1215,36 @@ func _close_inventory() -> void:
 	if mode == Mode.MISSION and not hud.result_visible and not hud.menu_visible:
 		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 
-func _on_inv_drop(from_secure: bool, idx: int) -> void:
+## Tab 面板信号（终审 R2：HUD 发 (zone:String, idx)，旧 bool 签名运行时
+## String→bool 转换炸、处理器不被调——X/Z/U 全失效，zone ∈ "bag"/"rig"/"sec"）
+func _on_inv_drop(zone: String, idx: int) -> void:
 	var fwd := Vector3(sin(player.yaw), 0.0, cos(player.yaw))
-	var it: Dictionary = loot.drop_item(from_secure, idx, player.pos + fwd * 0.7)
+	var it: Dictionary = loot.drop_from(zone, idx, player.pos + fwd * 0.7)
 	if not it.is_empty():
 		hud.toast("丢弃 %s（₵%d）· 走近按住 F 可捡回" % [String(it.get("name", "")),
 			int(float(it.get("value", 0)))], Color(0.85, 0.87, 0.82))
 	_refresh_bag_hud()
 
-func _on_inv_move(from_secure: bool, idx: int) -> void:
-	if not loot.move_secure(from_secure, idx):
-		hud.toast("背包已满" if from_secure else "安全箱已满（大厅交易行可扩容）",
+func _on_inv_move(zone: String, idx: int) -> void:
+	# Z 移入下一容器：bag→安全箱、rig/sec→背包（与 HUD 切栏钮视野序同映射）
+	if not loot.transfer(zone, idx, "sec" if zone == "bag" else "bag"):
+		hud.toast("安全箱已满（大厅交易行可扩容）" if zone == "bag" else "背包已满",
 			Color(1.0, 0.55, 0.3))
 	_refresh_bag_hud()
 
+func _on_inv_place_item(from_zone: String, idx: int, to_zone: String, x: int, y: int) -> void:
+	# Tab 拖放摆位（HUD 已 grid_fits_at 预检过才 emit；loot 是唯一权威——
+	# 预检过仍拒属罕见竞态，兜底提示与 HUD 同文案）
+	if not loot.place_item(from_zone, idx, to_zone, x, y):
+		hud.toast("放不下 —— 目标格被占或形状不通", Color(1.0, 0.48, 0.27))
+	_refresh_bag_hud()
+
 func _refresh_bag_hud() -> void:
-	hud.set_backpack(loot.backpack.size(), HDData.BACKPACK_MAX, loot.secure.size(), loot.secure_cap)
+	hud.set_backpack(loot.bag_used(), loot.bag_cap(), loot.secure.size(), loot.secure_cap,
+			loot.rig_used(), loot.rig_cap())
 	if hud.inv_visible:
-		hud.refresh_inventory(loot.backpack, loot.secure, loot.secure_cap)
+		hud.refresh_inventory(loot.backpack, loot.rig, loot.secure, loot.secure_cap,
+			stash.backpack_dims(), stash.rig_dims())
 
 ## ---- 每帧 ----
 func _process(delta: float) -> void:
@@ -1268,7 +1301,8 @@ func _step_mission(dt: float) -> void:
 	hud.set_ammo(guns.ammo, guns.reserve)
 	hud.set_caliber(Guns.caliber_of(guns.cur_id))   # 口径铭牌（AR57 验收特征12）
 	hud.set_health(player.health, 100.0)
-	hud.set_backpack(loot.backpack.size(), HDData.BACKPACK_MAX, loot.secure.size(), loot.secure_cap)
+	hud.set_backpack(loot.bag_used(), loot.bag_cap(), loot.secure.size(), loot.secure_cap,
+			loot.rig_used(), loot.rig_cap())
 	# 开镜分划
 	var sc: Dictionary = _scope_for(guns.cur_id)
 	hud.set_scope(str(sc.get("kind", "iron")), float(sc.get("zoom", 1.0)), player.ads > 0.5)
@@ -1564,7 +1598,7 @@ func _airdrop_looted() -> bool:
 	return false
 
 ## 用物资（3/4/5/6 或背包「使用」）：读条期间收枪；医疗包满血/护甲满拒用
-func _use_item(kind: String) -> void:
+func _use_item(kind: String, prefer_zone: String = "") -> void:
 	if not _using.is_empty() or player.dead or not _raid_live:
 		return
 	var c: Dictionary = HDData.CONSUMABLES.get(kind, {})
@@ -1593,7 +1627,7 @@ func _use_item(kind: String) -> void:
 	# 用物资要收枪：先退出开镜（旧版读条 3 s 期间镜头卡在 6× 镜里退不出来）
 	player.ads = 0.0
 	player.zoom = 1.0
-	_using = {"kind": kind, "t": 0.0, "dur": float(c["use_t"])}
+	_using = {"kind": kind, "t": 0.0, "dur": float(c["use_t"]), "zone": prefer_zone}
 
 func _step_use(dt: float) -> void:
 	if _regen_left > 0.0:
@@ -1608,9 +1642,10 @@ func _step_use(dt: float) -> void:
 	hud.set_prompt("使用%s…" % str(c["name"]), float(_using["t"]) / float(_using["dur"]))
 	if float(_using["t"]) < float(_using["dur"]):
 		return
+	var use_zone := str(_using.get("zone", ""))   # 先取 prefer 再清态（Tab U 精确扣选中容器件）
 	_using = {}
 	hud.set_prompt("", 0.0)
-	if not loot.consume(kind):
+	if not loot.consume(kind, use_zone):
 		return
 	match kind:
 		"medkit":
@@ -1634,19 +1669,20 @@ func _step_use(dt: float) -> void:
 	hud.feed("用掉 %s" % str(c["name"]), HDData.RARITY[int(c["rarity"])]["color"])
 	_refresh_bag_hud()
 
-func _on_inv_use(from_secure: bool, idx: int) -> void:
-	var lst: Array = loot.secure if from_secure else loot.backpack
+func _on_inv_use(zone: String, idx: int) -> void:
+	# U 精确扣选中容器件：bag/rig 同权（sec 由 HUD 拒用，这里兜底同文案）
+	if zone == "sec":
+		hud.feed("先把它从安全箱取回背包再用", Color(0.85, 0.87, 0.82))
+		return
+	var lst: Array = loot.backpack if zone == "bag" else loot.rig
 	if idx < 0 or idx >= lst.size():
 		return
 	var kind := str((lst[idx] as Dictionary).get("use", ""))
 	if kind == "":
 		hud.feed("这件不能用 —— 只能带出去卖", Color(0.85, 0.87, 0.82))
 		return
-	if from_secure:
-		hud.feed("先把它从安全箱取回背包再用", Color(0.85, 0.87, 0.82))
-		return
 	_close_inventory()
-	_use_item(kind)
+	_use_item(kind, zone)
 
 ## ---- 输入分发 ----
 func _unhandled_input(event: InputEvent) -> void:

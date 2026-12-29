@@ -197,7 +197,66 @@ const AMMO_PRICE := {
 const AMMO_TIERS := [30, 90, 300]
 
 const DAILY_REWARD := 300    # 每日签到金额（₵；经济重定价后 1500→300，否则一天白送一把枪）
-const BACKPACK_MAX := 12     # 背包格数
+
+## ---- 三角洲式网格背包（2026-12-29 网格化改造，替代旧「件数上限 12」）----
+## 物品占格 w×h（roll 产物统一 stamp_dims 盖章；容器内已摆放件另带 x/y 容器
+## 本地坐标，入库 _norm_item 剥掉）。规格查表序：显式 w/h > LOOT_SIZES[name]
+## > 1×1——钥匙卡/AI 随身枪等表外件一律 1×1。本期不做旋转（R 键留 P2）
+const LOOT_SIZES := {
+	# 白档全 1×1（变卖物 LOOT_NAMES[0]）
+	"绷带": [1, 1], "润滑油罐": [1, 1], "废料零件": [1, 1], "旧手表": [1, 1],
+	# 绿档
+	"止痛药": [1, 1], "战术护目镜": [1, 1], "工具组": [2, 1], "罐头食品": [1, 1],
+	# 蓝档
+	"精密零件": [1, 1], "急救包": [2, 1], "军用电池": [1, 2], "夜视仪": [2, 2],
+	# 紫档
+	"军用电路板": [2, 2], "防弹插板": [1, 2], "加密硬盘": [1, 1], "狙击镜片": [1, 1],
+	# 金档
+	"金条": [1, 1], "名贵腕表": [1, 1], "显卡": [2, 2], "机密文件": [1, 2],
+	# 红档
+	"机械外骨骼": [3, 3], "原型芯片": [1, 1], "卫星通讯机": [2, 3],
+	# 至臻档
+	"至臻黑箱": [3, 3], "龙标藏品": [1, 1],
+	# 局内物资 CONSUMABLES（止痛药与绿档变卖物同名同规格 1×1，一处两池共用）
+	"医疗包": [1, 2], "护甲板": [1, 1], "弹药盒": [1, 1],
+	"四级甲": [2, 2], "五级甲": [2, 2], "六级甲": [2, 2],
+}
+## 背包装备 6 档（交易行⑧区唯一购买入口；买断永久、阵亡不丢本体照 risers_owned
+## 先例，只丢内容物；bp0 初始自带——4×3=12 格与旧「12 件上限」逐件 1×1 顺序
+## 摆放严格等价，旧档无损迁移）。gw×gh=网格；price ₵（0=初始装备非卖）
+const BACKPACKS := [
+	{"id": "bp0", "name": "DG 运动背包", "gw": 4, "gh": 3, "price": 0},
+	{"id": "bp1", "name": "轻型户外背包", "gw": 4, "gh": 4, "price": 6000},
+	{"id": "bp2", "name": "GA 野战背包", "gw": 5, "gh": 4, "price": 14000},
+	{"id": "bp3", "name": "战术登山包 D2", "gw": 4, "gh": 6, "price": 32000},
+	{"id": "bp4", "name": "GT5 野战背包", "gw": 5, "gh": 6, "price": 75000},
+	{"id": "bp5", "name": "重型登山包", "gw": 6, "gh": 6, "price": 160000},
+]
+## 胸挂 4 档（副容器：与背包分栏并列互不嵌套；rg0 初始自带 4×2=8 格——白挂
+## 高 2 天然放不下 3×3/2×3 大件，买大挂是多格大件的第二收容位）
+const RIGS := [
+	{"id": "rg0", "name": "简易战术胸挂", "gw": 4, "gh": 2, "price": 0},
+	{"id": "rg1", "name": "D3 通用战术胸挂", "gw": 4, "gh": 3, "price": 6500},
+	{"id": "rg2", "name": "G01 战术弹挂", "gw": 5, "gh": 3, "price": 16000},
+	{"id": "rg3", "name": "DRC 先进侦察胸挂", "gw": 5, "gh": 4, "price": 42000},
+]
+const DEFAULT_BACKPACK := "bp0"
+const DEFAULT_RIG := "rg0"
+
+## 背包装备档查表（池外 id 回 bp0——初始装备恒在，玩家不可能锁死无包状态）
+static func backpack_by_id(id: String) -> Dictionary:
+	for bp in BACKPACKS:
+		if str((bp as Dictionary)["id"]) == id:
+			return bp
+	return BACKPACKS[0]
+
+
+## 胸挂装备档查表（池外回 rg0，同 backpack_by_id）
+static func rig_by_id(id: String) -> Dictionary:
+	for rg in RIGS:
+		if str((rg as Dictionary)["id"]) == id:
+			return rg
+	return RIGS[0]
 
 ## ---- 带入即风险（2026-10 改进方案第 1 节，用户定案「阵亡丢失随身装备」）----
 ## 出发时主副武器、其所装瞄具、所带备弹 = 局内装备：撤离带回，阵亡/放弃全丢；
@@ -206,6 +265,15 @@ const PERMANENT_GUN := "pistol"
 const SECURE_BASE := 2                       # 安全箱初始格数
 const SECURE_UP_PRICE := [4000, 10000]       # 扩容价：2→3 格 / 3→4 格（₵）
 const SECURE_MAX := SECURE_BASE + 2          # 安全箱上限 4 格
+
+## 安全箱格数 → 网格形状（cells==slots 恒等：2×1=2 / 3×1=3 / 2×2=4）。
+## 格数扩容链（secure_up_price/buy_secure_upgrade）语义原封不动，只添形状
+static func secure_dims(slots: int) -> Vector2i:
+	if slots <= 2:
+		return Vector2i(2, 1)
+	if slots == 3:
+		return Vector2i(3, 1)
+	return Vector2i(2, 2)
 ## 中档出发装备参考价（M4A1 1,800 + 3.5× 光学镜 1,800 + 300 发 ×₵6）：
 ## 经济门槛 A = 中位局战利品 ÷ KIT_REF 落在 1.2–1.6
 const KIT_REF := 5400
@@ -539,7 +607,7 @@ static func roll_rarity(zone: String) -> int:
 			return i
 	return 0
 
-## 开箱 roll 一件变卖物：{uid,name,rarity,value,icon}
+## 开箱 roll 一件变卖物：{uid,name,rarity,value,icon,w,h}（w/h 由 stamp_dims 按名盖章）
 static func roll_loot(zone: String) -> Dictionary:
 	var rid := roll_rarity(zone)
 	# 天气局运气（阶段 C）：夜/雨/雾按 luck 概率品质 +1 档（风险换回报；晴朗 0）
@@ -550,11 +618,11 @@ static func roll_loot(zone: String) -> Dictionary:
 	var rar: Dictionary = RARITY[rid]
 	var value := randf_range(float(rar["vmin"]), float(rar["vmax"]))
 	value = float(int(value))   # 整数取整（重定价后白色 20–50，按 10 取整只剩 4 个值）
-	return {
+	return stamp_dims({
 		"uid": "%d_%d" % [Time.get_ticks_msec(), randi() % 1000000],
 		"name": String(pick[0]), "icon": String(pick[1]),
 		"rarity": rid, "value": value,
-	}
+	})
 
 
 ## 加权表 [[key, w], ...] 按 rng（缺省全局随机）取一个 key
@@ -572,14 +640,14 @@ static func pick_weighted(table: Array, rng: RandomNumberGenerator = null) -> St
 	return str(table[0][0])
 
 
-## 局内物资实物：{uid,name,icon,rarity,value,use}
+## 局内物资实物：{uid,name,icon,rarity,value,use,w,h}
 static func make_consumable(kind: String) -> Dictionary:
 	var c: Dictionary = CONSUMABLES.get(kind, CONSUMABLES["medkit"])
-	return {
+	return stamp_dims({
 		"uid": "%d_%d" % [Time.get_ticks_msec(), randi() % 1000000],
 		"name": str(c["name"]), "icon": str(c["icon"]), "rarity": int(c["rarity"]),
 		"value": float(c["value"]), "use": kind,
-	}
+	})
 
 
 ## 容器额外物资：按 use_p 掷一件（没掷中返回 {}）
@@ -629,7 +697,7 @@ static func roll_range(zone: String, min_r: int, max_r: int) -> Dictionary:
 	it["name"] = String(pick[0])
 	it["icon"] = String(pick[1])
 	it["value"] = float(int(randf_range(float(rar["vmin"]), float(rar["vmax"]))))
-	return it
+	return stamp_dims(it)   # 换名后重盖：占格随新名走（roll_loot 初 roll 的 w/h 是旧名的）
 
 
 ## 图标归一化：空 → 默认徽标；旧档 emoji → 中文徽标；其余原样放行（已是徽标文字）
@@ -638,6 +706,87 @@ static func norm_icon(icon: String) -> String:
 	if ic == "":
 		return ICON_DEFAULT
 	return String(LEGACY_ICONS.get(ic, ic))
+
+
+## ---- 占格数学（纯静态；三角洲式网格的唯一出处，hd_loot/hd_hud/迁移共用）----
+## items 里每件为带 x/y（容器本地坐标）+ w/h 的 Dictionary；缺 x/y 的散件按
+## (0,0) 计占格（保守不重叠——正常链路 try_add_*/transfer/place_item 恒盖章）
+
+## 物品占格：显式 w/h > LOOT_SIZES[name] > 1×1（键值容错 int()，最小钳 1）
+static func item_dims(it: Dictionary) -> Vector2i:
+	if it.has("w") and it.has("h"):
+		return Vector2i(maxi(1, int(it["w"])), maxi(1, int(it["h"])))
+	var sz: Variant = LOOT_SIZES.get(str(it.get("name", "")), null)
+	if sz != null:
+		return Vector2i(maxi(1, int((sz as Array)[0])), maxi(1, int((sz as Array)[1])))
+	return Vector2i(1, 1)
+
+
+## roll 产物盖章：按名字查 LOOT_SIZES 写入 w/h 并返回原字典（链式）。
+## 覆盖写——roll_range 换名后重盖，占格随新名走；表外名（钥匙/AI 随身枪）1×1
+static func stamp_dims(it: Dictionary) -> Dictionary:
+	var sz: Variant = LOOT_SIZES.get(str(it.get("name", "")), null)
+	if sz != null:
+		it["w"] = maxi(1, int((sz as Array)[0]))
+		it["h"] = maxi(1, int((sz as Array)[1]))
+	else:
+		it["w"] = 1
+		it["h"] = 1
+	return it
+
+
+## (x,y) 锚格摆 w×h 是否可行（越界 + 与 items 已摆放件矩形求交）
+static func grid_fits_at(gw: int, gh: int, items: Array, x: int, y: int, w: int, h: int) -> bool:
+	if x < 0 or y < 0 or x + w > gw or y + h > gh:
+		return false
+	for it in items:
+		if typeof(it) != TYPE_DICTIONARY:
+			continue
+		var d := item_dims(it)
+		var ix := maxi(0, int((it as Dictionary).get("x", 0)))
+		var iy := maxi(0, int((it as Dictionary).get("y", 0)))
+		if x < ix + d.x and ix < x + w and y < iy + d.y and iy < y + h:
+			return false
+	return true
+
+
+## first-fit 找锚格（自上而下自左而右）→ {ok, x, y}；ok=false 时 x/y=-1
+static func grid_place(gw: int, gh: int, items: Array, w: int, h: int) -> Dictionary:
+	for y in maxi(0, gh - h + 1):
+		for x in maxi(0, gw - w + 1):
+			if grid_fits_at(gw, gh, items, x, y, w, h):
+				return {"ok": true, "x": x, "y": y}
+	return {"ok": false, "x": -1, "y": -1}
+
+
+## w×h 还能否放进 items 占据后的余格
+static func grid_can_fit(gw: int, gh: int, items: Array, w: int, h: int) -> bool:
+	return bool(grid_place(gw, gh, items, w, h)["ok"])
+
+
+## 移除 skip_idx 一件后 w×h 是否放得下（Tab 整理/拖放预检）
+static func grid_removed_fit(gw: int, gh: int, items: Array, skip_idx: int, w: int, h: int) -> bool:
+	var rest: Array = []
+	for i in items.size():
+		if i != skip_idx:
+			rest.append(items[i])
+	return grid_can_fit(gw, gh, rest, w, h)
+
+
+## 已占格数（Σ 每件 w×h；非字典项跳过）
+static func grid_used_cells(items: Array) -> int:
+	var n := 0
+	for it in items:
+		if typeof(it) != TYPE_DICTIONARY:
+			continue
+		var d := item_dims(it)
+		n += d.x * d.y
+	return n
+
+
+## 空余格数
+static func grid_free_cells(gw: int, gh: int, items: Array) -> int:
+	return maxi(0, gw * gh - grid_used_cells(items))
 
 
 ## 大厅/HUD 共用 UI 主题：中文字体链设为 default_font（default_font_size 一并给出），

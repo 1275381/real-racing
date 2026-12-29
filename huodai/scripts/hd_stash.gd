@@ -10,9 +10,13 @@ extends RefCounted
 
 signal changed
 
-## 存档版本：2 = 2026-10 经济重定价（战利品 ÷10）。v1 档读入时迁移：现金与仓库
-## 物品价值同样 ÷10，已买的枪/瞄具/弹药/配件原样保留；其余版本不符仍回默认档
-const SAVE_VERSION := 2
+## 存档版本：3 = 2026-12-29 网格背包（新增 backpacks_owned/backpack_id/rigs_owned/
+## rig_id 四键；仓库 items 逐件补占格 w/h——查 LOOT_SIZES，表外名回 1×1；x/y 是
+## 容器本地摆放坐标不入库）。v2 = 2026-10 经济重定价（战利品 ÷10）。
+## 迁移链：v1→v2（现金与仓库物价值 ÷10，已买的枪/瞄具/弹药/配件原样保留）
+## → v2→v3（四键取默认 bp0/rg0——旧背包=线性 12 件，白包 4×3=12 格逐件 1×1
+## 顺序摆放容量严格等价，无损）。其余版本不符仍回默认档
+const SAVE_VERSION := 3
 
 ## 默认拥有集：恰旧五枪（新枪默认不拥有、只走现金购买）。
 ## GUNS 扩充后绝不能再「遍历 GUNS 全送」——那是经济白送事故点
@@ -63,6 +67,13 @@ var riser_fit: Dictionary = {}
 ## 4-6 级只从局内出——精英/首领掉落与容器额外物资）
 var armor_buy_lv := 0
 var risers_owned := false             # 增高架买断态（通用件）
+## 背包/胸挂装备态（2026-12-29 网格化）：owned=买断集（阵亡不丢本体，
+## 照 risers_owned 先例，只丢内容物）；id=当前装配档（开局经 loot.set_loadout
+## 注入局内容器形状）。bp0/rg0 初始自带恒在 owned 里，不可能锁死无包状态
+var backpacks_owned: Array = [HDData.DEFAULT_BACKPACK]
+var backpack_id: String = HDData.DEFAULT_BACKPACK
+var rigs_owned: Array = [HDData.DEFAULT_RIG]
+var rig_id: String = HDData.DEFAULT_RIG
 
 
 func _init() -> void:
@@ -109,6 +120,10 @@ func _serialize() -> Dictionary:
 		"riser_fit": riser_fit,
 		"armor_buy_lv": armor_buy_lv,
 		"risers_owned": risers_owned,
+		"backpacks_owned": backpacks_owned,
+		"backpack_id": backpack_id,
+		"rigs_owned": rigs_owned,
+		"rig_id": rig_id,
 		"secure_slots": secure_slots,
 		"durability": durability,
 		"sup_owned": sup_owned,
@@ -131,7 +146,7 @@ func _load() -> void:
 		return                       # 损坏 → 保持默认档
 	var d: Dictionary = parsed
 	var ver := _to_i(d.get("v", 0))
-	if ver != SAVE_VERSION and ver != 1:
+	if ver != SAVE_VERSION and ver != 1 and ver != 2:
 		wipe()                       # 版本不符 → 重置
 		return
 	# v1 → v2 迁移（经济重定价）：现金与仓库物品价值 ÷10，其余字段照常读
@@ -281,6 +296,18 @@ func _load() -> void:
 	repair_loadout()
 	secure_slots = clampi(_to_i(d.get("secure_slots", HDData.SECURE_BASE)),
 			HDData.SECURE_BASE, HDData.SECURE_MAX)
+
+	# 背包/胸挂装备四键（v3 新增；老档/字段缺失取默认——v2→v3 迁移即此步）。
+	# id 池外回默认；owned 去重 + 保底含默认件（老玩家不可能锁死无包状态）
+	backpacks_owned = _load_owned_ids(d.get("backpacks_owned", null),
+			HDData.BACKPACKS, HDData.DEFAULT_BACKPACK)
+	var bp_cur := str(d.get("backpack_id", HDData.DEFAULT_BACKPACK))
+	backpack_id = bp_cur if backpacks_owned.has(bp_cur) \
+			else HDData.DEFAULT_BACKPACK
+	rigs_owned = _load_owned_ids(d.get("rigs_owned", null),
+			HDData.RIGS, HDData.DEFAULT_RIG)
+	var rg_cur := str(d.get("rig_id", HDData.DEFAULT_RIG))
+	rig_id = rg_cur if rigs_owned.has(rg_cur) else HDData.DEFAULT_RIG
 
 	# 战绩
 	var st := _to_dict(d.get("stats", null))
@@ -463,6 +490,10 @@ func _apply_defaults() -> void:
 	riser_fit = {}
 	armor_buy_lv = 0
 	risers_owned = false
+	backpacks_owned = [HDData.DEFAULT_BACKPACK]
+	backpack_id = HDData.DEFAULT_BACKPACK
+	rigs_owned = [HDData.DEFAULT_RIG]
+	rig_id = HDData.DEFAULT_RIG
 	secure_slots = HDData.SECURE_BASE
 	durability = {}
 	sup_owned = []
@@ -1413,6 +1444,100 @@ func buy_secure_upgrade() -> bool:
 	return true
 
 
+## ---- 背包/胸挂装备（2026-12-29 网格化，交易行⑧区唯一购买入口）----
+## 买断永久、阵亡不丢本体（照 risers_owned 先例），只丢内容物；
+## 买即自动装配；装配免费（含把 bp2 切回 bp0 / rg3 切回 rg0 的免费回退路径）
+
+## 买背包装备档：已拥有/池外 id/现金不足 → false 不扣款；成交扣款入 owned
+## 并自动装配
+func buy_backpack(id: String) -> bool:
+	var bp := HDData.backpack_by_id(id)
+	if backpacks_owned.has(str(bp["id"])):
+		return false   # 已拥有幂等拒（池外 id 回 bp0=初始自带，同样落在拒里）
+	var price := maxi(0, _to_i(bp["price"]))
+	if cash < price:
+		return false
+	cash -= price
+	backpacks_owned.append(str(bp["id"]))
+	backpack_id = str(bp["id"])
+	save()
+	changed.emit()
+	return true
+
+
+## 装配背包（仅已拥有可装；免费切回含 bp0；已装配幂等 true）
+func equip_backpack(id: String) -> bool:
+	var bp := HDData.backpack_by_id(id)
+	var bid := str(bp["id"])
+	if not backpacks_owned.has(bid):
+		return false
+	if backpack_id == bid:
+		return true
+	backpack_id = bid
+	save()
+	changed.emit()
+	return true
+
+
+## 当前背包网格（gw,gh）——开局 main 经 loot.set_loadout 注入局内容器形状
+func backpack_dims() -> Vector2i:
+	var bp := HDData.backpack_by_id(backpack_id)
+	return Vector2i(maxi(1, _to_i(bp["gw"])), maxi(1, _to_i(bp["gh"])))
+
+
+## 买胸挂装备档（同 buy_backpack 语义）
+func buy_rig(id: String) -> bool:
+	var rg := HDData.rig_by_id(id)
+	if rigs_owned.has(str(rg["id"])):
+		return false
+	var price := maxi(0, _to_i(rg["price"]))
+	if cash < price:
+		return false
+	cash -= price
+	rigs_owned.append(str(rg["id"]))
+	rig_id = str(rg["id"])
+	save()
+	changed.emit()
+	return true
+
+
+## 装配胸挂（仅已拥有可装；免费切回含 rg0）
+func equip_rig(id: String) -> bool:
+	var rg := HDData.rig_by_id(id)
+	var rid2 := str(rg["id"])
+	if not rigs_owned.has(rid2):
+		return false
+	if rig_id == rid2:
+		return true
+	rig_id = rid2
+	save()
+	changed.emit()
+	return true
+
+
+## 当前胸挂网格（gw,gh）
+func rig_dims() -> Vector2i:
+	var rg := HDData.rig_by_id(rig_id)
+	return Vector2i(maxi(1, _to_i(rg["gw"])), maxi(1, _to_i(rg["gh"])))
+
+
+## owned id 列表读档防御：池内过滤 + 去重 + 保底含默认件（首位移到最前，
+## 大厅 ⑧ 区列表从初始装备排起）
+func _load_owned_ids(raw: Variant, pool: Array, def_id: String) -> Array:
+	var pool_ids := {}
+	for pd in pool:
+		pool_ids[str((pd as Dictionary)["id"])] = true
+	var out: Array = []
+	if typeof(raw) == TYPE_ARRAY:
+		for id0 in raw:
+			var pid := str(id0)
+			if pool_ids.has(pid) and not out.has(pid):
+				out.append(pid)
+	if not out.has(def_id):
+		out.push_front(def_id)
+	return out
+
+
 ## 变卖全部 items 加现金，返回总额
 func sell_all() -> int:
 	if items.is_empty():
@@ -1465,18 +1590,23 @@ func wipe() -> void:
 	changed.emit()
 
 
-## 归一化一件变卖物：{uid,name,icon,rarity,value}
+## 归一化一件变卖物：{uid,name,icon,rarity,value,w,h}——网格化（2026-12-29 v3）
+## 后物品带占格 w/h（显式 w/h 优先，缺省按 HDData.item_dims 查 LOOT_SIZES，
+## 表外名回 1×1）；x/y 是容器本地摆放坐标不入库（仓库 items 线性无封顶语义不变）
 ## icon 走 HDData.norm_icon：空 → 默认徽标；旧档 emoji → 中文徽标（默认字体无 emoji 字形）
 func _norm_item(it: Dictionary) -> Dictionary:
 	var uid := _to_s(it.get("uid", ""))
 	var nm := _to_s(it.get("name", ""))
 	var icon := _to_s(it.get("icon", ""))
+	var dims := HDData.item_dims(it)
 	return {
 		"uid": uid,
 		"name": nm if nm != "" else "战利品",
 		"icon": HDData.norm_icon(icon),
 		"rarity": clampi(_to_i(it.get("rarity", 0)), 0, 6),
 		"value": maxi(0, _to_i(it.get("value", 0))),
+		"w": dims.x,
+		"h": dims.y,
 	}
 
 

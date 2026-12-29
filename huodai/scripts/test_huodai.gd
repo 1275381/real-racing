@@ -27,6 +27,10 @@
 #         弹鼓比例/导气件让位/弹鼓换弹手锚、原厂手锚字面量不变；外观验收 R2 追加
 #         鼓心正对弹匣井 (y -0.176, z 0.20)（2026-12-21/22 用户定案：颈不加长、增高架去掉、鼓直接顶到井底）、腰射位偏移 KIT_HIP_OFF 与腰射转角 KIT_HIP_ROT（静态 + 运行时口径）
 #         + M14 扩容匣护栏（进场装填/换弹加时/换弹进度共用分支不被改坏）
+#       + 网格背包界面/商店层（2026-12-29 三角洲式网格化）：HUD 口径文案/pip·比例条
+#         切换/Tab 三栏面板（形状注入·格坐标寻物·详情行·键盘跨栏·拖放·XZU）/
+#         交易行⑧区背包·胸挂（三态钮/规格标注/买装配账目/三路拒绝不扣款/免费切回/
+#         ④仓库条新标题/滚动提示行点名）——HUD 走独立实例，main 集成侧归 main 实施员
 # 运行：cd huodai && /Applications/Godot.app/Contents/MacOS/Godot --headless --path . -s scripts/test_huodai.gd
 #      （以 huodai/ 为工作目录跑 -s scripts/test_huodai.gd；仓库根视角旧路径 -s huodai/test_huodai.gd 已废）
 extends SceneTree
@@ -35,6 +39,7 @@ const GUN_LIB := preload("res://scripts/hd_gunlib.gd")   # 高模工具库（路
 
 var main
 var fails: int = 0
+var _pass_n: int = 0
 
 func frames(n: int) -> void:
 	for i in n:
@@ -55,7 +60,16 @@ func check(name: String, ok: bool, extra := "") -> void:
 			fl.seek_end(0)
 			fl.store_line("[huodai] FAIL %s%s" % [name, (" —— " + extra) if extra != "" else ""])
 			fl.close()
-	print("[huodai] %s %s%s" % ["PASS" if ok else "FAIL", name, (" —— " + extra) if extra != "" else ""])
+		# FAIL 行保全名+extra（取证主通道，落 stdout + 上面 fail.log）
+		print("[huodai] FAIL %s%s" % [name, (" —— " + extra) if extra != "" else ""])
+		return
+	# PASS 行压缩（2026-12-30 回归门 R2）：门禁 worldRead 只留 stdout 末 16384
+	# 字节并按 /PASS/g 计数（底线 1029）——1129 条全名 PASS 行 ≈ 98KB 必然溢窗，
+	# 实测尾窗只剩 204 个 PASS（203→204 随断言数漂移）。PASS 行压成「PASS 序号」
+	# （全量 stdout ≈ 12KB 整体落在 16KB 窗内，序号=第 N 条 check，按序回源码可
+	# 查名）；断言只增不减、ALL PASS 收尾行与 FAIL 取证链不动
+	_pass_n += 1
+	print("PASS %d" % _pass_n)
 
 ## 递归收集节点树下全部 Label 文本（暂停菜单文案断言用——菜单标签不设公开 API，遍历只读）
 func _menu_labels_text(n: Node) -> String:
@@ -405,12 +419,33 @@ func _run() -> void:
 	for i_cs in range(main.loot.backpack.size() - 1, -1, -1):   # 夹具复位：取出注入件
 		if str((main.loot.backpack[i_cs] as Dictionary).get("use", "")) != "":
 			main.loot.backpack.remove_at(i_cs)
+	# 开局注入兜底（终审断言 23）：包/挂全满时新注入件落地不丢——网格化后
+	# 裸 append 无 x/y 会全叠 (0,0) 虚占 1 格，此链锁死 _inject_carry 的
+	# try_add_bag→try_add_rig→落地三级兜底（落地件走近仍可捡，不销毁）
+	main.loot.reset_all()
+	for i_fl in 12:
+		main.loot.try_add_bag({"uid": "fl_b%d" % i_fl, "name": "废料", "icon": "零件",
+			"rarity": 0, "value": 5.0})
+	for i_fl in 8:
+		main.loot.try_add_rig({"uid": "fl_r%d" % i_fl, "name": "废料", "icon": "零件",
+			"rarity": 0, "value": 5.0})
+	var g_pre_inj: int = main.loot.ground_count()
+	main.stash.consumables = {"medkit": 4, "pills": 1}
+	main._inject_consumables()
+	check("开局注入兜底：包/挂全满时物资落地不丢且库存清零",
+		main.loot.ground_count() > g_pre_inj and main.stash.consumables.is_empty()
+			and main.loot.backpack.size() == 12 and main.loot.rig.size() == 8,
+		"ground=%d+%d 包=%d 挂=%d" % [g_pre_inj,
+			main.loot.ground_count() - g_pre_inj, main.loot.backpack.size(),
+			main.loot.rig.size()])
+	main.loot.reset_all()   # 夹具复位：清包/挂/地（下一段键位测试要干净基线）
 	var dyn0 := 0
 	for c0 in main.loot._containers:
 		if bool(c0.get("dynamic", false)):
 			dyn0 += 1
-	main.loot.backpack.append({"uid": "key_armory_t", "name": "军火库钥匙",
-		"icon": "钥匙", "rarity": 3, "value": 800, "key": "armory"})
+	check("军火库钥匙 try_add_bag 入包（网格化：玩法链不走直 append）",
+		main.loot.try_add_bag({"uid": "key_armory_t", "name": "军火库钥匙",
+			"icon": "钥匙", "rarity": 3, "value": 800, "key": "armory"}))
 	main.player.enter(Vector3(-39.9, 0.0, -47.0))   # armory 门（朝 E）外 1m
 	# GDScript lambda 按值捕获：String 改不到外部，用数组容器接提示文案
 	var lk_prompt := [""]
@@ -3068,7 +3103,8 @@ func _run() -> void:
 	check("去购买跳转三元组（交易行②区该镜行）", main.lobby._tab == 2
 		and main.lobby._market_sec == 1 and main.lobby._market_scope == 1)
 
-	# 25d. 交易行④ 仓库·战利品段：种 14 件（超 BACKPACK_MAX=12，deposit 无封顶）→
+	# 25d. 交易行④ 仓库·战利品段：种 14 件（仓库 items 线性无封顶语义不变，
+	#      超旧 12 件不裁——网格化后 _norm_item 只补 w/h，不封顶）→
 	#      滚动渲染不炸 → 回车整包一次清 + 加钱 → 空仓沿用「仓库空空如也」提示
 	main.stash.items.clear()
 	for i in 14:
@@ -4927,34 +4963,50 @@ func _run() -> void:
 			and absf(rd_h.position.x) < 0.003 and absf(wc_y) < 0.003,
 			"ads=%.2f wc=(%.4f, %.4f)" % [main.player.ads, rd_h.position.x, wc_y])
 
-	# §经济门槛 A（改进方案第 2 节 / 衡量指标第 1 行）：2,000 局 × 随机 12 箱
-	#  （背包上限），中位局战利品 ÷ 中档出发装备 KIT_REF 须落 1.2–1.6 倍——
-	#  撤离就赚、阵亡就亏；固定种子保证可复现
-	#  2026-11-27 用户「容器爆率太低」品质曲线上移后中位比 3.48——上限放宽
-	#  到 4.0（爆率上调是用户主动需求，经济通胀随行）
+	# §经济门槛 A（改进方案第 2 节 / 衡量指标第 1 行）：2,000 局 × 随机搜箱，
+	# 按网格装填——白包 4×3=12 格、物品按 item_dims 占格，roll 直到 12 格装满
+	# （放不下的跳过继续搜下一箱——满包交换按价值守卫、真实玩家不会停搜）。
+	# 2026-12-29 网格化重测跑数定界：P50=₵7491 → ratio 1.39、件数中位 8——
+	# 落回原设计带「1.2–1.6 撤离就赚、阵亡就亏」（方案 dataModel 预告中位
+	# ₵7,400 同量级），旧件数制 [1.2, 4.0] 口径作废；固定种子保证可复现
 	seed(20261018)
 	# 按容器分类 roll（第三阶段：武器/医疗/杂物/保险箱）；首领保险柜不计——要先
 	# 打赢首领，属于「高风险高回报」的额外收益，不是普通搜刮的基准
 	var mc_spots: Array = main.loot._containers.filter(func(c): return str(c["cls"]) != "vault")
 	var mc_tot: Array = []
+	var mc_n: Array = []
 	for r in 2000:
 		var idxs: Array = range(mc_spots.size())
 		idxs.shuffle()
 		var tot := 0.0
-		for k in HDData.BACKPACK_MAX:
+		var grid_items: Array = []
+		for k in idxs.size():
+			if HDData.grid_used_cells(grid_items) >= 12:
+				break   # 装满为止（旧 12 件制=12 格的网格化等价口径）
 			var c0: Dictionary = mc_spots[idxs[k]]
 			var sp: Vector3 = c0["pos"]
-			tot += float(HDData.roll_container(str(c0["cls"]), main.world.zone_at(sp.x, sp.z))["value"])
+			var it_mc: Dictionary = HDData.roll_container(str(c0["cls"]), main.world.zone_at(sp.x, sp.z))
+			var d_mc: Vector2i = HDData.item_dims(it_mc)
+			var spot_mc: Dictionary = HDData.grid_place(4, 3, grid_items, d_mc.x, d_mc.y)
+			if not bool(spot_mc["ok"]):
+				continue   # 放不下：跳过这件继续搜（真实玩家会换/弃，不停搜）
+			it_mc["x"] = int(spot_mc["x"])
+			it_mc["y"] = int(spot_mc["y"])
+			grid_items.append(it_mc)
+			tot += float(it_mc["value"])
 			HDData.roll_bonus(str(c0["cls"]))   # 额外物资多半局内用掉，不计入门槛（照常耗一次随机数）
 		mc_tot.append(tot)
+		mc_n.append(grid_items.size())
 	mc_tot.sort()
+	var mc_n_sorted: Array = mc_n.duplicate()
+	mc_n_sorted.sort()
 	randomize()
 	var mc_med: float = mc_tot[1000]
 	var mc_ratio := mc_med / float(HDData.KIT_REF)
-	check("经济门槛 A：中位局 ÷ 中档装备 ∈ [1.2, 4.0]（2026-11-27 爆率上调放宽）",
-			mc_ratio >= 1.2 and mc_ratio <= 4.0,
-		"P10=₵%d P50=₵%d P90=₵%d ratio=%.2f" % [int(mc_tot[200]), int(mc_med),
-			int(mc_tot[1800]), mc_ratio])
+	check("经济门槛 A：按格装填中位比 ∈ [1.2, 1.6]（2026-12-29 网格化重测定界）",
+			mc_ratio >= 1.2 and mc_ratio <= 1.6,
+		"P10=₵%d P50=₵%d P90=₵%d ratio=%.2f 件数中位=%d" % [int(mc_tot[200]), int(mc_med),
+			int(mc_tot[1800]), mc_ratio, int(mc_n_sorted[1000])])
 
 	# §带入即风险：带 AKM + 红点镜 + 200 发出发，背包 1 件、安全箱 1 件 → 阵亡
 	main.stash.cash = 99999
@@ -4969,8 +5021,9 @@ func _run() -> void:
 	main._start_mission(main.stash.loadout)
 	await frames(6)
 	check("安全箱格数随存档", main.loot.secure_cap == main.stash.secure_slots)
-	main.loot.backpack.append({"uid": "t_bag", "name": "测试零件", "icon": "", "rarity": 2, "value": 300})
-	main.loot.secure.append({"uid": "t_sec", "name": "测试金条", "icon": "", "rarity": 4, "value": 3000})
+	main.loot.try_add_bag({"uid": "t_bag", "name": "测试零件", "icon": "", "rarity": 2, "value": 300})
+	main.loot.secure.append({"uid": "t_sec", "name": "测试金条", "icon": "", "rarity": 4, "value": 3000,
+		"x": 0, "y": 0})   # 直 append 保留（夹具件）：1×1 补 x,y 锚格无碰撞
 	main.player.hit(9999.0)
 	await frames(2)
 	check("阵亡丢 AKM + 所装红点镜", not main.stash.owns_gun("akm")
@@ -5000,38 +5053,67 @@ func _run() -> void:
 	check("单枪出发（副武器空槽只装一把+常驻近战槽）", main.guns._slots.size() == 2
 			and str(main.guns.cur_id) == "pistol"
 			and main.guns._slots.has("melee"))
-	for i in HDData.BACKPACK_MAX:
-		main.loot.backpack.append({"uid": "f%02d" % i, "name": "废料", "icon": "",
+	var bp_cells: int = main.loot.bag_cap()   # 白包 4×3=12 格（网格化容量口径=格非件）
+	for i in bp_cells:
+		main.loot.try_add_bag({"uid": "f%02d" % i, "name": "废料", "icon": "",
 			"rarity": 0, "value": 20 + i})
 	main._route_key(KEY_TAB)
 	check("Tab 打开背包（鼠标放出）", main.hud.inv_visible
 		and Input.get_mouse_mode() == Input.MOUSE_MODE_VISIBLE)
-	main._on_inv_drop(false, 0)
-	check("弃件：背包 -1 · 地上 +1", main.loot.backpack.size() == HDData.BACKPACK_MAX - 1
+	main._on_inv_drop("bag", 0)
+	check("弃件：背包 -1 · 地上 +1", main.loot.backpack.size() == bp_cells - 1
 		and main.loot.ground_count() == 1)
 	main._close_inventory()
 	var gpos: Vector3 = main.loot._ground[0]["pos"]
 	for i in 30:
 		main.loot.update(0.016, gpos, true)
-	check("地上物品按住 F 捡回", main.loot.backpack.size() == HDData.BACKPACK_MAX
+	check("地上物品按住 F 捡回", main.loot.backpack.size() == bp_cells
 		and main.loot.ground_count() == 0)
-	main._on_inv_move(false, 0)
+	main._on_inv_move("bag", 0)
 	check("移入安全箱", main.loot.secure.size() == 1
-		and main.loot.backpack.size() == HDData.BACKPACK_MAX - 1)
-	main.loot.backpack.append({"uid": "f_cheap", "name": "废料", "icon": "", "rarity": 0, "value": 1})
+		and main.loot.backpack.size() == bp_cells - 1)
+	main.loot.try_add_bag({"uid": "f_cheap", "name": "废料", "icon": "", "rarity": 0, "value": 1})
 	for it in main.loot.backpack:
 		it["value"] = 1
 	var c_spot: Vector3 = main.world.container_spots[2]["pos"]
 	for i in 130:
 		main.loot.update(0.016, c_spot, true)
 	var bag_max := 0.0
+	var remain_n := 0
 	for it in main.loot.backpack:
 		bag_max = maxf(bag_max, float(it["value"]))
+		if float(it["value"]) <= 1.0:
+			remain_n += 1
+	# 满包交换终态随容器 rolled 件的占格而变（randomize() 后逐跑随机）：旧断言
+	# bag_used()==bp_cells 只在 rolled 1×1/2×1/3×3（逐出恰好成整洞）时成立，rolled
+	# 2×2 时逐出 6 件 → used=10（2026-12-30 R2 实跑 used=10 ground=6 复发）。
+	# 逐出数不读 ground——_open 满包时 roll_bonus 也可能落地（hd_loot._open
+	# bonus 先于主 roll，概率掷中 ground+1，R2 终审实跑 ground=7=6 逐出+1 bonus），
+	# 由包内容反推：原 12 件全 1×1，剩余 1×1 旧件数 remain → 逐出 = bp_cells−remain
+	var new_sw: Dictionary = {}
+	for it in main.loot.backpack:
+		if float(it["value"]) > 1.0:
+			new_sw = it
+	var sw_d: Vector2i = HDData.item_dims(new_sw)
+	var evicted: int = bp_cells - remain_n
 	check("满包开箱：新件更值钱自动交换（旧件落地不销毁）",
-		main.loot.backpack.size() == HDData.BACKPACK_MAX and main.loot.ground_count() >= 1
-			and bag_max > 1.0,
-		"bag=%d ground=%d" % [main.loot.backpack.size(), main.loot.ground_count()])
+		not new_sw.is_empty() and bag_max > 1.0
+			and main.loot.bag_used() == remain_n + sw_d.x * sw_d.y
+			and main.loot.bag_used() <= bp_cells
+			and main.loot.ground_count() >= evicted
+			and main.loot.bag_used() == HDData.grid_used_cells(main.loot.backpack),
+		"used=%d ground=%d 逐出=%d 新件=%dx%d" % [main.loot.bag_used(),
+			main.loot.ground_count(), evicted, sw_d.x, sw_d.y])
+	# 撤离带胸挂（终审断言 19）：_win_raid drain_rig 入库——rig 件 stash 可查
+	main.loot.try_add_rig({"uid": "rw1", "name": "止痛药", "icon": "医疗", "rarity": 0,
+		"value": 60.0, "use": "medkit"})
 	main._win_raid()
+	check("撤离入库带胸挂（drain_rig：rig 件 stash._find_uid ≥ 0）",
+		main.stash._find_uid("rw1") >= 0 and main.loot.rig.is_empty())
+	for i_rw in range(main.stash.items.size() - 1, -1, -1):   # 夹具复位：取回测试件
+		if str((main.stash.items[i_rw] as Dictionary).get("uid", "")) == "rw1":
+			main.stash.items.remove_at(i_rw)
+	main.stash.save()
 
 	# §安全箱扩容：2→3 格 ₵4,000（不足拦截）· 上限 4 格
 	main.stash.secure_slots = HDData.SECURE_BASE
@@ -5057,6 +5139,805 @@ func _run() -> void:
 	check("存档 v1→v2：已买枪/瞄具保留 + 补永久手枪", st_m.owns_gun("akm")
 		and st_m.owns_gun("rifle") and st_m.owns_gun("pistol") and st_m.owns_scope("holo"))
 	main.stash.save()   # 写回测试主档
+
+	# ===== 网格背包/胸挂/安全箱（2026-12-29 三角洲式网格化·数据层）=====
+	# 占格表零缺键（照 §20 双表零缺键先例）：LOOT_NAMES 全名 + CONSUMABLES
+	# 全名在 LOOT_SIZES 一一有档（钥匙卡/AI 随身枪等表外件按 1×1 兜底，不入表）
+	var sz_miss: Array = []
+	for tier_sz in HDData.LOOT_NAMES:
+		for np in (tier_sz as Array):
+			if not (HDData.LOOT_SIZES as Dictionary).has(str(np[0])):
+				sz_miss.append(str(np[0]))
+	for ck_sz in HDData.CONSUMABLES:
+		if not (HDData.LOOT_SIZES as Dictionary).has(str(HDData.CONSUMABLES[ck_sz]["name"])):
+			sz_miss.append(str(ck_sz))
+	check("占格表零缺键（LOOT_NAMES+CONSUMABLES 全名有 w×h）", sz_miss.is_empty(),
+		str(sz_miss))
+	# 产物盖章：roll_loot/make_consumable/roll_range 产物带 w/h 且 1≤w,h≤3
+	var stamp_ok := true
+	for i_rl in 40:
+		var it_rl: Dictionary = HDData.roll_loot("mid")
+		if not (it_rl.has("w") and it_rl.has("h") and int(it_rl["w"]) >= 1
+				and int(it_rl["w"]) <= 3 and int(it_rl["h"]) >= 1 and int(it_rl["h"]) <= 3):
+			stamp_ok = false
+	for ck_rl in HDData.CONSUMABLES:
+		var it_rr: Dictionary = HDData.make_consumable(str(ck_rl))
+		if not (it_rr.has("w") and it_rr.has("h") and int(it_rr["w"]) >= 1
+				and int(it_rr["h"]) >= 1 and int(it_rr["w"]) <= 3 and int(it_rr["h"]) <= 3):
+			stamp_ok = false
+	for i_rr in 10:
+		var it_rg: Dictionary = HDData.roll_range("center", 5, 6)   # 换名链：重盖随新名
+		if not (it_rg.has("w") and it_rg.has("h") and int(it_rg["w"]) >= 1 and int(it_rg["h"]) >= 1):
+			stamp_ok = false
+	check("roll 产物盖章（w/h 恒在且 1..3；roll_range 换名后重盖）", stamp_ok)
+	# grid_place first-fit 数学（5×3 容得下的正例序列：3×3→(0,0)、2×1→(3,0)、
+	# 1×1→(3,1)、1×1→(4,1)——精确锚格、行序）
+	var g53: Array = []
+	var p1: Dictionary = HDData.grid_place(5, 3, g53, 3, 3)
+	g53.append({"name": "至臻黑箱", "w": 3, "h": 3, "x": int(p1["x"]), "y": int(p1["y"])})
+	var p2: Dictionary = HDData.grid_place(5, 3, g53, 2, 1)
+	g53.append({"name": "工具组", "w": 2, "h": 1, "x": int(p2["x"]), "y": int(p2["y"])})
+	var ng_p3: Dictionary = HDData.grid_place(5, 3, g53, 1, 1)
+	g53.append({"name": "金条", "w": 1, "h": 1, "x": int(ng_p3["x"]), "y": int(ng_p3["y"])})
+	var p4: Dictionary = HDData.grid_place(5, 3, g53, 1, 1)
+	check("grid_place first-fit 锚格（3×3→0,0 · 2×1→3,0 · 1×1→3,1 · 1×1→4,1）",
+		bool(p1["ok"]) and int(p1["x"]) == 0 and int(p1["y"]) == 0
+			and bool(p2["ok"]) and int(p2["x"]) == 3 and int(p2["y"]) == 0
+			and bool(ng_p3["ok"]) and int(ng_p3["x"]) == 3 and int(ng_p3["y"]) == 1
+			and bool(p4["ok"]) and int(p4["x"]) == 4 and int(p4["y"]) == 1,
+		"%s|%s|%s|%s" % [p1, p2, ng_p3, p4])
+	# grid_place 反例：4×3 放 3×3 于 (0,0) 后唯一空列宽 1，放不下 2 列宽
+	var g43: Array = [{"name": "机械外骨骼", "w": 3, "h": 3, "x": 0, "y": 0}]
+	check("grid_place 反例（右列残宽 1 放不下 2×1）",
+		not bool(HDData.grid_place(4, 3, g43, 2, 1)["ok"]))
+	# grid_place 放不下：4×3 塞满 12 个 1×1 后再放 1×1 → false；占格口径联动
+	var gfull: Array = []
+	for fy in 3:
+		for fx in 4:
+			gfull.append({"name": "金条", "w": 1, "h": 1, "x": fx, "y": fy})
+	check("grid_place 满 12 格拒绝（used/free 口径联动）",
+		not bool(HDData.grid_place(4, 3, gfull, 1, 1)["ok"])
+			and HDData.grid_used_cells(gfull) == 12
+			and HDData.grid_free_cells(4, 3, gfull) == 0)
+	# grid_removed_fit：4×3 塞 2 个 2×3 → 移除任一仍放不下 3×3（剩 2×3=6 格 <9）；
+	# [3×3,1×1,1×1,1×1] → 移除 3×3 true、移除某 1×1 false
+	var g23: Array = [{"w": 2, "h": 3, "x": 0, "y": 0}, {"w": 2, "h": 3, "x": 2, "y": 0}]
+	var g31: Array = [{"w": 3, "h": 3, "x": 0, "y": 0}, {"w": 1, "h": 1, "x": 3, "y": 0},
+		{"w": 1, "h": 1, "x": 3, "y": 1}, {"w": 1, "h": 1, "x": 3, "y": 2}]
+	check("grid_removed_fit（移除判定：清 3×3 后可放 · 清 1×1 仍放不下）",
+		not HDData.grid_removed_fit(4, 3, g23, 0, 3, 3)
+			and not HDData.grid_removed_fit(4, 3, g23, 1, 3, 3)
+			and HDData.grid_removed_fit(4, 3, g31, 0, 3, 3)
+			and not HDData.grid_removed_fit(4, 3, g31, 1, 3, 3))
+	# item_dims 回退链：显式 w/h > LOOT_SIZES[name] > 1×1 + secure_dims cells==slots
+	check("item_dims 回退链（显式优先→查表→1×1 兜底）+ secure_dims 恒等",
+		HDData.item_dims({"name": "金条"}) == Vector2i(1, 1)
+			and HDData.item_dims({"name": "机械外骨骼"}) == Vector2i(3, 3)
+			and HDData.item_dims({}) == Vector2i(1, 1)
+			and HDData.item_dims({"name": "金条", "w": 2, "h": 2}) == Vector2i(2, 2)
+			and HDData.item_dims({"name": "急救包"}) == Vector2i(2, 1)
+			and HDData.item_dims({"name": "军用电池"}) == Vector2i(1, 2)
+			and HDData.secure_dims(2) == Vector2i(2, 1)
+			and HDData.secure_dims(3) == Vector2i(3, 1)
+			and HDData.secure_dims(4) == Vector2i(2, 2)
+			and HDData.secure_dims(2).x * HDData.secure_dims(2).y == 2
+			and HDData.secure_dims(4).x * HDData.secure_dims(4).y == 4)
+	# 背包装备账目（买断+自动装配；重复/钱不足/池外/未拥有装配全拒）
+	main.stash.cash = 99999
+	var bk0: int = main.stash.cash
+	check("买 bp2 扣 ₵14,000 且自动装配（dims 5×4）", main.stash.buy_backpack("bp2")
+		and main.stash.backpack_id == "bp2" and main.stash.cash == bk0 - 14000
+		and main.stash.backpack_dims() == Vector2i(5, 4))
+	check("重复购买拒（幂等不重复扣款）", not main.stash.buy_backpack("bp2")
+		and not main.stash.buy_backpack("bp0")
+		and main.stash.cash == bk0 - 14000)
+	main.stash.cash = 1000
+	check("现金不足拒且不装配", not main.stash.buy_backpack("bp3")
+		and main.stash.backpack_id == "bp2" and main.stash.cash == 1000)
+	check("未拥有装配拒", not main.stash.equip_backpack("bp4")
+		and main.stash.backpack_id == "bp2")
+	check("免费切回初始白包 bp0", main.stash.equip_backpack("bp0")
+		and main.stash.backpack_id == "bp0" and main.stash.backpack_dims() == Vector2i(4, 3)
+		and main.stash.cash == 1000)
+	main.stash.cash = bk0 - 14000
+	# 胸挂同链：rg1/rg2/rg3 扣款+自动装配+上限拦截（池外 rg9 拒）
+	var rg0_cash: int = main.stash.cash
+	check("买 rg1/rg2/rg3 扣款+自动装配（₵6,500/16,000/42,000 · dims 5×4）",
+		main.stash.buy_rig("rg1") and main.stash.rig_id == "rg1"
+			and main.stash.buy_rig("rg2") and main.stash.rig_id == "rg2"
+			and main.stash.buy_rig("rg3") and main.stash.rig_id == "rg3"
+			and main.stash.cash == rg0_cash - 64500
+			and main.stash.rig_dims() == Vector2i(5, 4))
+	check("胸挂池外 id 拒购 · 重复购买拒", not main.stash.buy_rig("rg9")
+		and not main.stash.buy_rig("rg3") and main.stash.cash == rg0_cash - 64500)
+	check("免费切回初始胸挂 rg0", main.stash.equip_rig("rg0")
+		and main.stash.rig_id == "rg0" and main.stash.rig_dims() == Vector2i(4, 2))
+	# 夹具复位：装备档/现金回默认（买断集清回 bp0/rg0，不污染下游经济夹具）
+	main.stash.backpacks_owned = [HDData.DEFAULT_BACKPACK]
+	main.stash.backpack_id = HDData.DEFAULT_BACKPACK
+	main.stash.rigs_owned = [HDData.DEFAULT_RIG]
+	main.stash.rig_id = HDData.DEFAULT_RIG
+	main.stash.cash = 0
+	main.stash.save()
+	# 开局注入满包：白包 4×3=12 格 1×1 逐个可入、第 13 个拒
+	var l0: HDLoot = HDLoot.new()
+	l0.set_loadout(Vector2i(4, 3), Vector2i(4, 2))
+	var fill_ok := true
+	for i_l0 in 12:
+		if not l0.try_add_bag({"uid": "gl%02d" % i_l0, "name": "废料零件", "icon": "零件",
+				"rarity": 0, "value": 10.0 + i_l0}):
+			fill_ok = false
+	var it13: Dictionary = {"uid": "gl13", "name": "废料零件", "icon": "零件",
+		"rarity": 0, "value": 99.0}
+	check("开局注入满包：12 个 1×1 全入 · 第 13 个拒 · bag_used=12",
+		fill_ok and not l0.try_add_bag(it13) and not l0.bag_can_fit(it13)
+			and l0.bag_used() == 12 and l0.bag_cap() == 12 and l0.rig_cap() == 8)
+	# 大件：3×3 入 4×3 白包（占 9 格）→ 2×2 拒；换 bp2 蓝包 5×4 后 2×2 可入
+	var nl1: HDLoot = HDLoot.new()
+	nl1.set_loadout(Vector2i(4, 3), Vector2i(4, 2))
+	check("3×3 入 4×3 白包 · 随后 2×2 拒",
+		nl1.try_add_bag({"uid": "gx1", "name": "机械外骨骼", "icon": "机甲", "rarity": 5,
+				"value": 12000.0})
+			and not nl1.try_add_bag({"uid": "gx2", "name": "军用电路板", "icon": "电子",
+				"rarity": 3, "value": 900.0})
+			and nl1.bag_used() == 9)
+	nl1.set_loadout(Vector2i(5, 4), Vector2i(4, 2))
+	check("换 bp2 蓝包后 2×2 可入", nl1.try_add_bag({"uid": "gx3", "name": "军用电路板",
+		"icon": "电子", "rarity": 3, "value": 900.0}))
+	# 胸挂形状：白挂 4×2 放 3×3 拒；2×2 两个可入（8 格满）· 第三个拒
+	var l2: HDLoot = HDLoot.new()
+	l2.set_loadout(Vector2i(4, 3), Vector2i(4, 2))
+	check("白挂 4×2：3×3 拒 · 2×2 两个可入 · 第三个拒",
+		not l2.try_add_rig({"uid": "gr0", "name": "至臻黑箱", "icon": "至臻", "rarity": 6,
+				"value": 40000.0})
+			and l2.try_add_rig({"uid": "gr1", "name": "夜视仪", "icon": "光学", "rarity": 2,
+				"value": 400.0})
+			and l2.try_add_rig({"uid": "gr2", "name": "显卡", "icon": "电子", "rarity": 4,
+				"value": 3000.0})
+			and not l2.try_add_rig({"uid": "gr3", "name": "军用电路板", "icon": "电子",
+				"rarity": 3, "value": 900.0})
+			and l2.rig_used() == 8)
+	# _give 多件逐出交换（逐件逐出+价值守卫契约）：白包 12×₵1 first-fit 填满 →
+	# _give ₵5000 2×2 → 逐出恰 6 件（下标 0..5：第 6 件后 (0,0)-(1,1) 成 2×2 块）、
+	# sum ₵6 < ₵5000 → 新件锚 (0,0)、每件一条落地 notice
+	var l3: HDLoot = HDLoot.new()
+	l3.set_loadout(Vector2i(4, 3), Vector2i(4, 2))
+	for i_l3 in 12:
+		l3.try_add_bag({"uid": "ge%02d" % i_l3, "name": "废料零件", "icon": "零件",
+			"rarity": 0, "value": 1.0})
+	var g3n: int = l3.ground_count()
+	var notices: Array = []
+	var notice_cb := func(t: String, _c: Color): notices.append(t)
+	l3.notice.connect(notice_cb)
+	l3._give({"uid": "gnew", "name": "显卡", "icon": "电子", "rarity": 4, "value": 5000.0},
+		Vector3.ZERO)
+	var new_it: Dictionary = {}
+	for it_l3 in l3.backpack:
+		if str((it_l3 as Dictionary).get("uid", "")) == "gnew":
+			new_it = it_l3
+	check("_give 逐件逐出+价值守卫：逐出 6 · 新件锚 (0,0) · used=10 · 件数 7 · 地上 +6",
+		l3.backpack.size() == 7 and int(new_it.get("x", -1)) == 0
+			and int(new_it.get("y", -1)) == 0
+			and l3.bag_used() == 10 and l3.ground_count() == g3n + 6
+			and notices.size() == 6,
+		"bag=%d used=%d ground=%d notices=%d" % [l3.backpack.size(), l3.bag_used(),
+			l3.ground_count(), notices.size()])
+	# _give 价值守卫回滚：12×₵2000 满 → _give ₵5000 2×2 → 逐出集 sum ₵12,000 >
+	# ₵5,000 → 回滚不逐出：包原样（12 件 used 12）、新件落地 ground+1
+	var l4: HDLoot = HDLoot.new()
+	l4.set_loadout(Vector2i(4, 3), Vector2i(4, 2))
+	for i_l4 in 12:
+		l4.try_add_bag({"uid": "gf%02d" % i_l4, "name": "废料零件", "icon": "零件",
+			"rarity": 0, "value": 2000.0})
+	var g4n: int = l4.ground_count()
+	l4._give({"uid": "gnew2", "name": "显卡", "icon": "电子", "rarity": 4, "value": 5000.0},
+		Vector3.ZERO)
+	check("_give 价值守卫回滚（丢 ₵12,000 换 ₵5,000 不成交）",
+		l4.backpack.size() == 12 and l4.bag_used() == 12
+			and l4.ground_count() == g4n + 1)
+	# transfer：bag→sec 成功（件带 x,y）；sec(2×1) 满后再 transfer false；
+	# 3×3 → sec(2×2) false（容纳不下路径）；rig→bag 成功
+	var l5: HDLoot = HDLoot.new()
+	l5.set_loadout(Vector2i(4, 3), Vector2i(4, 2))
+	l5.try_add_bag({"uid": "tb1", "name": "金条", "icon": "贵金属", "rarity": 4, "value": 3000.0})
+	l5.try_add_bag({"uid": "tb2", "name": "加密硬盘", "icon": "数据", "rarity": 3, "value": 1200.0})
+	l5.try_add_bag({"uid": "tb3", "name": "原型芯片", "icon": "芯片", "rarity": 5, "value": 11000.0})
+	# 挪 tb2/tb3 出包（idx 1 两连迁），tb1 留 (0,0)——4×3 残局才有 3×3 整洞（x1..3）
+	# 容 tb4；旧序挪 tb1/tb2 后 tb3 卡 (2,0)，tb4 装不进导致后续断言空转（回归门 R1）
+	check("transfer bag→sec（件带 x,y）", l5.transfer("bag", 1, "sec")
+		and l5.secure.size() == 1
+		and int((l5.secure[0] as Dictionary).get("x", -1)) == 0
+		and int((l5.secure[0] as Dictionary).get("y", -1)) == 0)
+	check("transfer sec(2×1) 满拒", l5.transfer("bag", 1, "sec")
+		and l5.secure.size() == 2 and not l5.transfer("bag", 0, "sec"))
+	l5.secure_cap = 4   # 形状升 2×2（扩容链同款格数语义）
+	check("3×3 入 4×3 残局（tb1 让位后 x1..3 整洞）",
+		l5.try_add_bag({"uid": "tb4", "name": "机械外骨骼", "icon": "机甲", "rarity": 5,
+			"value": 15000.0}) and l5.bag_used() == 10)
+	check("3×3 入 sec(2×2) 拒（容纳不下路径）",
+		not l5.transfer("bag", 1, "sec") and l5.secure.size() == 2)
+	l5.try_add_rig({"uid": "tr1", "name": "止痛药", "icon": "医疗", "rarity": 0, "value": 60.0})
+	check("transfer rig→bag 成功", l5.transfer("rig", 0, "bag")
+		and l5.rig.is_empty() and l5.backpack.size() == 3)
+	# drop_from("rig") + 兼容壳 move_secure/drop_item 双向
+	var l6: HDLoot = HDLoot.new()
+	l6.set_loadout(Vector2i(4, 3), Vector2i(4, 2))
+	l6.try_add_rig({"uid": "dr1", "name": "医疗包", "icon": "医疗", "rarity": 1,
+		"value": 180.0, "use": "medkit"})
+	l6.try_add_bag({"uid": "db1", "name": "金条", "icon": "贵金属", "rarity": 4, "value": 3000.0})
+	var dropped: Dictionary = l6.drop_from("rig", 0, Vector3.ZERO)
+	check("drop_from(rig) 落地且 rig_used-1", str(dropped.get("uid", "")) == "dr1"
+		and l6.rig.is_empty() and l6.rig_used() == 0 and l6.ground_count() == 1)
+	check("move_secure 兼容壳双向（bag→sec · sec→bag）",
+		l6.move_secure(false, 0) and l6.secure.size() == 1
+			and l6.move_secure(true, 0) and l6.secure.is_empty()
+			and l6.backpack.size() == 1)
+	l6.move_secure(false, 0)   # db1 再入安全箱（供 from_secure 取出丢地用例）
+	var dropped2: Dictionary = l6.drop_item(true, 0, Vector3.ZERO)
+	check("drop_item(true) 兼容壳：安全箱取出丢地",
+		str(dropped2.get("uid", "")) == "db1" and l6.secure.is_empty()
+			and l6.backpack.is_empty() and l6.ground_count() == 2)
+	# 消耗/钥匙/计数扩双容器（胸挂与背包同权——评审问题 3/4 数据层）：take_item
+	# 扫 rig、use_counts 合计、consume 优先背包、prefer_zone 精确扣
+	var l7: HDLoot = HDLoot.new()
+	l7.set_loadout(Vector2i(4, 3), Vector2i(4, 2))
+	l7.try_add_rig({"uid": "kk1", "name": "军火库钥匙", "icon": "钥匙", "rarity": 3,
+		"value": 800.0, "key": "armory"})
+	l7.try_add_rig({"uid": "md1", "name": "医疗包", "icon": "医疗", "rarity": 1,
+		"value": 180.0, "use": "medkit"})
+	l7.try_add_bag({"uid": "md2", "name": "医疗包", "icon": "医疗", "rarity": 1,
+		"value": 180.0, "use": "medkit"})
+	check("use_counts 含胸挂（包 1 + 挂 1 = 2）+ bag_value 计入 rig",
+		int(l7.use_counts().get("medkit", 0)) == 2 and l7.bag_value() == 1160)
+	check("take_item 扫胸挂（钥匙溢到挂上仍可消耗）", l7.take_item("kk1")
+		and not l7.take_item("kk1") and l7.rig.size() == 1 and l7.bag_value() == 360)
+	check("consume 优先扣背包件", l7.consume("medkit") and l7.backpack.is_empty()
+		and l7.rig.size() == 1 and int(l7.use_counts()["medkit"]) == 1)
+	check("consume 背包缺件扣胸挂（prefer_zone 精确）", l7.consume("medkit", "rig")
+		and l7.rig.is_empty() and int(l7.use_counts()["medkit"]) == 0)
+	# 存档往返 v3：四键一致 · items w/h 保留 · x/y 不入库（_norm_item 七键白名单）。
+	# id 与 owned 成对设——读档防御要求装配 id 必在 owned 集，否则正确回退默认
+	main.stash.backpacks_owned = [HDData.DEFAULT_BACKPACK, "bp3"]
+	main.stash.backpack_id = "bp3"
+	main.stash.rigs_owned = [HDData.DEFAULT_RIG, "rg2"]
+	main.stash.rig_id = "rg2"
+	main.stash.items.append({"uid": "rt1", "name": "机械外骨骼", "icon": "机甲",
+		"rarity": 5, "value": 15000.0, "w": 3, "h": 3, "x": 1, "y": 2})
+	main.stash.items.append({"uid": "rt2", "name": "金条", "icon": "贵金属",
+		"rarity": 4, "value": 3000.0})
+	main.stash.save()
+	var ng_st_rt := HDStash.new()
+	var rt_ok: bool = ng_st_rt.backpack_id == "bp3" and ng_st_rt.rig_id == "rg2" \
+		and ng_st_rt.backpacks_owned.has("bp0") and ng_st_rt.rigs_owned.has("rg0")
+	for it_rt in ng_st_rt.items:
+		if str(it_rt["uid"]) == "rt1":
+			rt_ok = rt_ok and int(it_rt["w"]) == 3 and int(it_rt["h"]) == 3 \
+				and not it_rt.has("x") and not it_rt.has("y")
+		if str(it_rt["uid"]) == "rt2":
+			rt_ok = rt_ok and int(it_rt["w"]) == 1 and int(it_rt["h"]) == 1
+	check("存档往返 v3（四键一致 · w/h 保留 · x/y 不入库）", rt_ok,
+		"bp=%s rig=%s" % [ng_st_rt.backpack_id, ng_st_rt.rig_id])
+	# v2 迁移（手写 v2 JSON：五键 items、无四键）→ 四键默认 + items 查表补 w/h
+	#（表外名「神秘旧物」回 1×1；值/名原样无损）
+	var fv2 := FileAccess.open(HDData.SAVE_PATH, FileAccess.WRITE)
+	fv2.store_string(JSON.stringify({"v": 2, "cash": 5000,
+		"items": [
+			{"uid": "m21", "name": "金条", "icon": "贵金属", "rarity": 4, "value": 4200},
+			{"uid": "m22", "name": "机械外骨骼", "icon": "机甲", "rarity": 5, "value": 15000},
+			{"uid": "m23", "name": "神秘旧物", "icon": "杂物", "rarity": 0, "value": 30}
+		]}))
+	fv2.close()
+	var st_v2 := HDStash.new()
+	check("v2→v3 迁移（四键默认 · items 查表补 w/h · 表外名回 1×1 · 值不变）",
+		st_v2.backpack_id == HDData.DEFAULT_BACKPACK
+			and st_v2.backpacks_owned == [HDData.DEFAULT_BACKPACK]
+			and st_v2.rig_id == HDData.DEFAULT_RIG
+			and st_v2.rigs_owned == [HDData.DEFAULT_RIG]
+			and st_v2.items.size() == 3
+			and int(st_v2.items[0]["w"]) == 1 and int(st_v2.items[0]["h"]) == 1
+			and int(st_v2.items[1]["w"]) == 3 and int(st_v2.items[1]["h"]) == 3
+			and int(st_v2.items[2]["w"]) == 1 and int(st_v2.items[2]["h"]) == 1
+			and int(st_v2.items[0]["value"]) == 4200
+			and str(st_v2.items[0]["name"]) == "金条")
+	# v1→v3 链：先 ÷10（v1→v2 原样保留）再补 w/h
+	var fv1b := FileAccess.open(HDData.SAVE_PATH, FileAccess.WRITE)
+	fv1b.store_string(JSON.stringify({"v": 1, "cash": 150000,
+		"items": [{"uid": "m11", "name": "金条", "icon": "贵金属", "rarity": 4, "value": 42000}]}))
+	fv1b.close()
+	var st_v1 := HDStash.new()
+	check("v1→v3 链（现金与物值 ÷10 · w/h 在）", st_v1.cash == 15000
+		and st_v1.items.size() == 1 and int(st_v1.items[0]["value"]) == 4200
+		and int(st_v1.items[0]["w"]) == 1 and int(st_v1.items[0]["h"]) == 1)
+	# 夹具复位：装备档/仓库测试件清回默认，写回测试主档
+	main.stash.backpacks_owned = [HDData.DEFAULT_BACKPACK]
+	main.stash.backpack_id = HDData.DEFAULT_BACKPACK
+	main.stash.rigs_owned = [HDData.DEFAULT_RIG]
+	main.stash.rig_id = HDData.DEFAULT_RIG
+	for i_rt in range(main.stash.items.size() - 1, -1, -1):
+		var u_rt := str((main.stash.items[i_rt] as Dictionary).get("uid", ""))
+		if u_rt == "rt1" or u_rt == "rt2":
+			main.stash.items.remove_at(i_rt)
+	main.stash.save()   # 写回测试主档
+	for l_t in [l0, nl1, l2, l3, l4, l5, l6, l7]:
+		(l_t as Node3D).free()
+
+	# ===== 网格化收尾四锁（2026-12-29 终审缺口：胸挂可达性/精确锚/撤离与阵亡结算）=====
+	# ① 钥匙放胸挂也能开锁（_key_uid 扫 backpack+rig）
+	main._start_mission({"primary": "rifle", "secondary": "pistol"})
+	await frames(4)
+	var kd_lock: String = str(HDData.LOCKS[0]["id"])
+	var kd_uid: String = "kcx_test1"
+	main.loot.backpack.clear()
+	main.loot.rig = [{"uid": kd_uid, "name": "测试钥匙", "icon": "钥匙", "rarity": 3,
+		"value": HDData.KEY_VALUE, "key": kd_lock, "w": 1, "h": 1, "x": 0, "y": 0}]
+	check("钥匙放胸挂：_key_uid 能找到（锁房玩法可达）",
+		main.locks._key_uid(kd_lock) == kd_uid)
+	# ② place_item 精确锚：从背包挪到胸挂指定格（x=1,y=0）
+	main.loot.try_add_bag({"uid": "mv1", "name": "挪件测试", "icon": "杂物",
+		"rarity": 0, "value": 10, "w": 1, "h": 1, "x": 0, "y": 0})
+	var mv_ok: bool = main.loot.place_item("bag", main.loot.backpack.size() - 1,
+			"rig", 1, 0)
+	var mv_hit := false
+	for it_mv in main.loot.rig:
+		if str((it_mv as Dictionary).get("uid", "")) == "mv1" \
+				and int((it_mv as Dictionary).get("x", -1)) == 1 \
+				and int((it_mv as Dictionary).get("y", -1)) == 0:
+			mv_hit = true
+	check("place_item 精确锚（挪进胸挂落 (1,0)）", mv_ok and mv_hit)
+	# ③ 撤离入库：胸挂内容物随 _win_raid 入仓库（终审高危 4 的回归锁）
+	var wr_uid: String = "rigdep1"
+	main.loot.rig.append({"uid": wr_uid, "name": "胸挂撤离件", "icon": "杂物",
+		"rarity": 2, "value": 700.0, "w": 1, "h": 1, "x": 0, "y": 1})
+	main._win_raid()
+	check("撤离入库：胸挂内容物进仓库（drain_rig 链）",
+		main.stash._find_uid(wr_uid) >= 0)
+	# ④ 阵亡统计：胸挂价值计入损失明细（drain_rig 进 gear）
+	main._start_mission({"primary": "rifle", "secondary": "pistol"})
+	await frames(4)
+	main.loot.rig.append({"uid": "rigdie1", "name": "阵亡胸挂件", "icon": "杂物",
+		"rarity": 2, "value": 500.0, "w": 1, "h": 1, "x": 0, "y": 0})
+	var gear_l: Dictionary = main._lose_raid()   # 直调取损失明细（阵亡不落地=丢失语义）
+	check("阵亡：胸挂内容物计入损失明细（bag_v 含 500 · rig 清空）",
+		int(gear_l["bag_v"]) >= 500 and main.loot.rig.is_empty(),
+		"bag_v=%d rig_n=%d" % [int(gear_l["bag_v"]), main.loot.rig.size()])
+	main._raid_live = false
+	main._enter_range()
+	await frames(4)
+
+	# 10e. 视效动画
+	# ===== Tab 三栏背包面板 + 交易行⑧区（2026-12-29 网格化·界面/商店层）=====
+	# 独立 HDHud 实例跑界面断言（不碰 main.hud——_refresh_bag_hud 的 main 集成侧
+	# 归 main 实施员）。夹具数组与 loot 同构：带 x/y 锚格 + w/h 占格的 Dictionary。
+	var hud_t: HDHud = HDHud.new()
+	root.add_child(hud_t)
+	hud_t.setup()   # 幂等建全部控件（add_child 时 _ready 也会触发，双保险）
+	var bag_f: Array = [
+		{"uid": "hb1", "name": "显卡", "icon": "电子", "rarity": 4, "value": 5000.0,
+			"w": 2, "h": 2, "x": 0, "y": 0},
+		{"uid": "hb2", "name": "军用电路板", "icon": "电子", "rarity": 3, "value": 900.0,
+			"w": 2, "h": 1, "x": 2, "y": 0},
+		{"uid": "hb3", "name": "金条", "icon": "贵金属", "rarity": 4, "value": 3000.0,
+			"w": 1, "h": 1, "x": 4, "y": 0},
+	]
+	var rig_f: Array = [{"uid": "hr1", "name": "止痛药", "icon": "医疗", "rarity": 0,
+		"value": 60.0, "w": 1, "h": 1, "x": 0, "y": 0}]
+	var sec_f: Array = [{"uid": "hs1", "name": "测试金条", "icon": "贵金属", "rarity": 4,
+		"value": 3000.0, "w": 1, "h": 1, "x": 0, "y": 0}]
+	# HUD 口径文案（2026-12-29 网格化：n/cap 全是格）+ 逐格 pip / 比例条切换
+	hud_t.set_backpack(12, 12, 1, 4, 5, 8)
+	check("HUD 口径文案（背包/胸挂/安全箱三段 · Tab 整理，对齐 testPlan 21）",
+		hud_t._bag_label.text == "背包 12/12 格 · 胸挂 5/8 格 · 安全箱 1/4 格 · Tab 整理",
+		hud_t._bag_label.text)
+	check("≤12 格逐格 pip（12 点 · 无比例条）", hud_t._pip_nodes.size() == 12
+		and hud_t._pip_fill == null, "pips=%d" % hud_t._pip_nodes.size())
+	hud_t.set_backpack(7, 20)   # 旧式两参调用 + 大包 >12 格
+	check(">12 格改比例条（fill 锚点 7/20=0.35 · pip 清空）", hud_t._pip_fill != null
+		and hud_t._pip_nodes.is_empty()
+		and absf(hud_t._pip_fill.anchor_right - 7.0 / 20.0) < 0.0001,
+		"anchor=%.3f" % (hud_t._pip_fill.anchor_right if hud_t._pip_fill != null else -1.0))
+	check("旧式两参调用兼容（无胸挂/安全箱段）", hud_t._bag_label.text == "背包 7/20 格",
+		hud_t._bag_label.text)
+	hud_t.set_backpack(9, 12, 2, 4)   # rn 缺省 -1：不显胸挂段
+	check("rn<0 不显胸挂段（安全箱段照显）",
+		hud_t._bag_label.text == "背包 9/12 格 · 安全箱 2/4 格 · Tab 整理",
+		hud_t._bag_label.text)
+	# Tab 面板：形状注入 / 三栏表头 / 格坐标寻物
+	hud_t.show_inventory([], [], [], 2)   # 无形状参：沿用默认 bp0 4×3 / rg0 4×2
+	check("show 缺省形状沿用默认（bp0 4×3 / rg0 4×2）",
+		hud_t._inv_bp_dim == Vector2i(4, 3) and hud_t._inv_rig_dim == Vector2i(4, 2),
+		"%s/%s" % [hud_t._inv_bp_dim, hud_t._inv_rig_dim])
+	hud_t.show_inventory(bag_f, rig_f, sec_f, 2, Vector2i(5, 4), Vector2i(4, 2))
+	check("形状注入（可选尾参 Vector2i 生效：bp 5×4 / rig 4×2）",
+		hud_t._inv_bp_dim == Vector2i(5, 4) and hud_t._inv_rig_dim == Vector2i(4, 2),
+		"%s/%s" % [hud_t._inv_bp_dim, hud_t._inv_rig_dim])
+	check("三栏表头（背包 7/20 · 胸挂 1/8 · 安全箱 1/2 且含阵亡保留）",
+		hud_t._inv_bag_label.text.begins_with("背包 7/20 格")
+			and hud_t._inv_rig_label.text.begins_with("胸挂 1/8 格")
+			and hud_t._inv_sec_label.text.begins_with("安全箱 1/2 格")
+			and hud_t._inv_sec_label.text.contains("阵亡保留"),
+		"%s|%s|%s" % [hud_t._inv_bag_label.text, hud_t._inv_rig_label.text,
+			hud_t._inv_sec_label.text])
+	hud_t.refresh_inventory(bag_f, rig_f, sec_f, 2)   # 无形状参：沿用上次形状
+	check("refresh 缺省形状沿用上次（5×4/4×2 不回默认）",
+		hud_t._inv_bp_dim == Vector2i(5, 4) and hud_t._inv_rig_dim == Vector2i(4, 2),
+		"%s/%s" % [hud_t._inv_bp_dim, hud_t._inv_rig_dim])
+	check("格坐标寻物（(1,1) 命中 (0,0) 起 2×2 件 · (2,0) 命中 2×1 件 · 空格 (4,3) -1）",
+		hud_t._inv_idx_at("bag", 1, 1) == 0 and hud_t._inv_idx_at("bag", 2, 0) == 1
+			and hud_t._inv_idx_at("bag", 4, 3) == -1
+			and hud_t._inv_idx_at("rig", 0, 0) == 0,
+		"bag11=%d bag20=%d bag43=%d" % [hud_t._inv_idx_at("bag", 1, 1),
+			hud_t._inv_idx_at("bag", 2, 0), hud_t._inv_idx_at("bag", 4, 3)])
+	# 详情行：选中格落件内 / 空格三态提示
+	hud_t._inv_select("bag", 1, 1)
+	check("详情行：落件内显名称+品质名+₵价+占格 2×2",
+		hud_t._inv_detail.text.contains("显卡") and hud_t._inv_detail.text.contains("金色")
+			and hud_t._inv_detail.text.contains("₵5,000")
+			and hud_t._inv_detail.text.contains("占格 2×2"),
+		hud_t._inv_detail.text)
+	hud_t._inv_select("bag", 4, 3)
+	check("详情行：背包空格提示", hud_t._inv_detail.text == "背包空空 —— 搜箱子去",
+		hud_t._inv_detail.text)
+	hud_t._inv_select("rig", 3, 1)
+	check("详情行：胸挂空格提示",
+		hud_t._inv_detail.text == "胸挂空 —— 钥匙·物资放胸挂同样认（开锁/快捷键同权）",
+		hud_t._inv_detail.text)
+	hud_t._inv_select("sec", 1, 0)
+	check("详情行：安全箱空格提示",
+		hud_t._inv_detail.text == "安全箱空 —— 放进来阵亡也不丢",
+		hud_t._inv_detail.text)
+	# 键盘导航：←→ 栏内钳位不回绕；↑ 栏顶切上一栏底行、↓ 栏底切下一栏顶行、sec 底驻留
+	var zseq: Array = hud_t.INV_ZONES
+	check("栏序 rig→bag→sec（INV_ZONES）", zseq == ["rig", "bag", "sec"], str(zseq))
+	hud_t._inv_select("bag", 0, 0)
+	hud_t._inv_step(-1, 0)
+	check("← cx=0 钳位不回绕（栏内不动）", hud_t._inv_zone == "bag" and hud_t._inv_cx == 0,
+		"%s(%d,%d)" % [hud_t._inv_zone, hud_t._inv_cx, hud_t._inv_cy])
+	hud_t._inv_step(1, 0)
+	hud_t._inv_step(-1, 0)
+	check("→ 再 ← 栏内移动（cx 1→0）", hud_t._inv_zone == "bag" and hud_t._inv_cx == 0,
+		"%s(%d,%d)" % [hud_t._inv_zone, hud_t._inv_cx, hud_t._inv_cy])
+	hud_t._inv_step(0, -1)
+	check("↑ bag 顶切上一栏（rig）底行 cy=gh-1", hud_t._inv_zone == "rig"
+		and hud_t._inv_cy == 1, "%s(%d,%d)" % [hud_t._inv_zone, hud_t._inv_cx, hud_t._inv_cy])
+	hud_t._inv_step(0, 1)
+	check("↓ rig 底切下一栏（bag）顶行", hud_t._inv_zone == "bag" and hud_t._inv_cy == 0,
+		"%s(%d,%d)" % [hud_t._inv_zone, hud_t._inv_cx, hud_t._inv_cy])
+	hud_t._inv_select("bag", 0, 3)   # bag 5×4 底行
+	hud_t._inv_step(0, 1)
+	check("↓ bag 底切下一栏（sec）顶行", hud_t._inv_zone == "sec" and hud_t._inv_cy == 0,
+		"%s(%d,%d)" % [hud_t._inv_zone, hud_t._inv_cx, hud_t._inv_cy])
+	hud_t._inv_step(0, 1)
+	check("↓ sec 栏底驻留（不越界不切栏）", hud_t._inv_zone == "sec" and hud_t._inv_cy == 0,
+		"%s(%d,%d)" % [hud_t._inv_zone, hud_t._inv_cx, hud_t._inv_cy])
+	# 切栏按钮文案随选中栏变化
+	hud_t._inv_select("bag", 0, 0)
+	check("切栏钮文案（bag=Z · 放入安全箱）", hud_t._inv_move_btn.text == "Z · 放入安全箱",
+		hud_t._inv_move_btn.text)
+	hud_t._inv_select("rig", 0, 0)
+	check("切栏钮文案（rig=Z · 移入背包）", hud_t._inv_move_btn.text == "Z · 移入背包",
+		hud_t._inv_move_btn.text)
+	hud_t._inv_select("sec", 0, 0)
+	check("切栏钮文案（sec=Z · 取回背包）", hud_t._inv_move_btn.text == "Z · 取回背包",
+		hud_t._inv_move_btn.text)
+	# 拖放 + X/Z/U：信号收数（独立 hud 不连 main——emit 只进测试探针）
+	var place_hits: Array = []
+	var drop_hits: Array = []
+	var move_hits: Array = []
+	var use_hits: Array = []
+	var place_cb := func(fz, ix, tz, px, py): place_hits.append("%s#%d→%s(%d,%d)"
+		% [fz, ix, tz, px, py])
+	var drop_cb := func(z, i): drop_hits.append("%s#%d" % [z, i])
+	var move_cb := func(z, i): move_hits.append("%s#%d" % [z, i])
+	var use_cb := func(z, i): use_hits.append("%s#%d" % [z, i])
+	hud_t.inv_place_item.connect(place_cb)
+	hud_t.inv_drop.connect(drop_cb)
+	hud_t.inv_move.connect(move_cb)
+	hud_t.inv_use.connect(use_cb)
+	var cell := 44.0   # GridBagView.CELL
+	var view_bag = hud_t._inv_views["bag"]
+	var view_rig = hud_t._inv_views["rig"]
+	# 拒绝：目标格被占（2×1 在 (2,0)）→ 不发 inv_place_item + toast 放不下 + 拖放态清空
+	var toasts0: int = hud_t._toasts.size()
+	hud_t._inv_begin_drag("bag", 0, Vector2.ZERO)
+	hud_t._inv_end_drag(view_bag, Vector2(2.5 * cell, 0.5 * cell))
+	var rej_toast := ""
+	if hud_t._toasts.size() > toasts0:
+		rej_toast = ((hud_t._toasts.back()["node"] as Control).get_child(0) as Label).text
+	check("拖放拒绝（被占格）：不发 inv_place_item · toast 放不下 · 拖放态清空原地放回",
+		place_hits.is_empty() and hud_t._inv_drag.is_empty()
+			and hud_t._toasts.size() == toasts0 + 1 and rej_toast.contains("放不下"),
+		"toast=%s" % rej_toast)
+	# 成功：空格 (3,2) → 精确锚 (3,2)
+	hud_t._inv_begin_drag("bag", 0, Vector2.ZERO)
+	hud_t._inv_end_drag(view_bag, Vector2(3.5 * cell, 2.5 * cell))
+	check("拖放成功：发 inv_place_item 精确锚 bag#0→bag(3,2) 且拖放态清空",
+		place_hits.size() == 1 and str(place_hits[0]) == "bag#0→bag(3,2)"
+			and hud_t._inv_drag.is_empty(), str(place_hits))
+	# 跨栏 + 指针出界钳位：1×1 拖到 rig 视图 (9,9) → 钳成锚 (3,1)
+	hud_t._inv_begin_drag("bag", 2, Vector2.ZERO)
+	hud_t._inv_end_drag(view_rig, Vector2(9.5 * cell, 9.5 * cell))
+	check("拖放跨栏 + 指针出界钳位（(9,9)→锚 (3,1)）",
+		place_hits.size() == 2 and str(place_hits[1]) == "bag#2→rig(3,1)", str(place_hits))
+	# 拖起态记录 + 栏外松手取消 + 关面板清态（栏外清态不发信号不 toast）
+	hud_t._inv_begin_drag("bag", 0, Vector2.ZERO)
+	var dg: Dictionary = hud_t._inv_drag
+	check("拖起态记录（zone/idx/w/h/icon/rarity = 物品 2×2）", not dg.is_empty()
+		and str(dg.get("zone")) == "bag" and int(dg.get("idx")) == 0
+		and int(dg.get("w")) == 2 and int(dg.get("h")) == 2
+		and int(dg.get("rarity")) == 4 and str(dg.get("icon")) == HDData.norm_icon("电子"),
+		str(dg))
+	var rel_ev := InputEventMouseButton.new()
+	rel_ev.button_index = MOUSE_BUTTON_LEFT
+	rel_ev.pressed = false
+	var toasts1: int = hud_t._toasts.size()
+	hud_t._inv_cancel_on_release(rel_ev)
+	check("栏外松手取消拖放（清态 · 不发信号 · 不 toast）", hud_t._inv_drag.is_empty()
+		and place_hits.size() == 2 and hud_t._toasts.size() == toasts1,
+		"drag=%s" % str(hud_t._inv_drag))
+	hud_t._inv_begin_drag("bag", 0, Vector2.ZERO)
+	hud_t.hide_inventory()
+	check("关面板（hide_inventory）清拖放态",
+		hud_t._inv_drag.is_empty() and not hud_t.inv_visible)
+	# X/Z/U：选中件上发对应 zone 串信号；U 对 sec 拒用；空格全 no-op
+	hud_t.show_inventory(bag_f, rig_f, sec_f, 2, Vector2i(5, 4), Vector2i(4, 2))
+	hud_t._inv_select("bag", 1, 1)
+	hud_t._inv_act_drop()
+	check("X 选中件发 inv_drop(bag,0)",
+		drop_hits.size() == 1 and str(drop_hits[0]) == "bag#0", str(drop_hits))
+	hud_t._inv_act_move()
+	check("Z 选中件发 inv_move(bag,0)（bag=放入安全箱）",
+		move_hits.size() == 1 and str(move_hits[0]) == "bag#0", str(move_hits))
+	hud_t._inv_act_use()
+	check("U 选中件发 inv_use(bag,0)",
+		use_hits.size() == 1 and str(use_hits[0]) == "bag#0", str(use_hits))
+	hud_t._inv_select("sec", 0, 0)
+	var toasts2: int = hud_t._toasts.size()
+	hud_t._inv_act_use()
+	var sec_toast := ""
+	if hud_t._toasts.size() > toasts2:
+		sec_toast = ((hud_t._toasts.back()["node"] as Control).get_child(0) as Label).text
+	check("U 对安全箱拒用（不 emit + toast）", use_hits.size() == 1
+		and hud_t._toasts.size() == toasts2 + 1 and sec_toast.contains("不能直接用"),
+		"toast=%s" % sec_toast)
+	hud_t._inv_select("bag", 4, 3)   # 空格
+	hud_t._inv_act_drop()
+	hud_t._inv_act_move()
+	hud_t._inv_act_use()
+	check("空格上 X/Z/U 全 no-op 不发", drop_hits.size() == 1 and move_hits.size() == 1
+		and use_hits.size() == 1, "%s|%s|%s" % [drop_hits, move_hits, use_hits])
+	# 拖放落点预览口径：GridBagView._draw 绿/红框用同一 grid_fits_at 预检——
+	# 渲染不锁像素，只锁预检布尔（同栏挪位先摘自己再验，与 loot.place_item 同口径）
+	# 与 emit 行为（上面三条拖放断言）。这里锁布尔两面：
+	var rest_self_off: Array = bag_f.duplicate()
+	rest_self_off.remove_at(0)   # 拖 2×2 (0,0) 挪 (0,1)：先摘自己再验
+	check("拖放预检口径：同栏挪位先摘自己（摘后 fits 绿框 · 不摘撞自己红框）",
+		HDData.grid_fits_at(5, 4, rest_self_off, 0, 1, 2, 2)
+			and not HDData.grid_fits_at(5, 4, bag_f, 0, 1, 2, 2))
+	hud_t._inv_begin_drag("bag", 0, Vector2.ZERO)
+	hud_t._inv_end_drag(view_bag, Vector2(0.5 * cell, 1.5 * cell))
+	check("拖放同栏挪位成功（摘自己后预检过 → 发 bag#0→bag(0,1)）",
+		place_hits.size() == 3 and str(place_hits[2]) == "bag#0→bag(0,1)",
+		str(place_hits))
+	hud_t.inv_place_item.disconnect(place_cb)
+	hud_t.inv_drop.disconnect(drop_cb)
+	hud_t.inv_move.disconnect(move_cb)
+	hud_t.inv_use.disconnect(use_cb)
+	hud_t.free()   # 独立 HUD 用完即释（不污染 main.hud）
+
+	# ----- 交易行⑧区（背包·胸挂装备档）：三态钮 / 规格标注 / 买装配账目 / 三路拒绝 -----
+	main.stash.backpacks_owned = [HDData.DEFAULT_BACKPACK]
+	main.stash.backpack_id = HDData.DEFAULT_BACKPACK
+	main.stash.rigs_owned = [HDData.DEFAULT_RIG]
+	main.stash.rig_id = HDData.DEFAULT_RIG
+	main.stash.cash = 100000
+	main.lobby.show_lobby()
+	main.lobby.set_tab(2)
+	main.lobby._refresh_all()
+	var mk_labels: Array = []
+	_walk_labels_doc(main.lobby._pages[2], mk_labels)
+	var i7 := -1
+	var i8 := -1
+	var i5 := -1
+	for li in mk_labels.size():
+		var lt := (mk_labels[li] as Label).text
+		if lt.begins_with("⑦ 医疗物资") and i7 < 0:
+			i7 = li
+		if lt.begins_with("⑧ 背包 · 胸挂") and i8 < 0:
+			i8 = li
+		if lt.begins_with("⑤ 专属配件") and i5 < 0:
+			i5 = li
+	check("⑧区段标题渲染且位序在⑦医疗物资之后、⑤专属配件之前（_render_market 右列）",
+		i8 > i7 and i8 >= 0 and (i5 < 0 or i8 < i5),
+		"i7=%d i8=%d i5=%d" % [i7, i8, i5])
+	var mk_btns: Array = []
+	_walk_buttons_doc(main.lobby._pages[2], mk_btns)
+	var n_eq := 0
+	var n_fit := 0
+	var n_buy := 0
+	var eq_all_disabled := true
+	var buy_seen: Array = []
+	for b_mk in mk_btns:
+		var bt := (b_mk as Button).text
+		if bt == "已装备":
+			n_eq += 1
+			eq_all_disabled = eq_all_disabled and (b_mk as Button).disabled
+		elif bt == "装配":
+			n_fit += 1
+		elif bt.contains("购买并装配"):
+			n_buy += 1
+			buy_seen.append(bt)
+	check("⑧区初始三态（已装备×2=bp0/rg0 置灰 · 装配×0 · 购买并装配×8）",
+		n_eq == 2 and eq_all_disabled and n_fit == 0 and n_buy == 8,
+		"已装备=%d 装配=%d 购买=%d" % [n_eq, n_fit, n_buy])
+	# 八档未拥有钮文案逐字（与 shopFlow 价格表一致：bp1-5 / rg1-3）
+	var want_buy: Array = ["₵6,000 · 购买并装配", "₵6,500 · 购买并装配",
+		"₵14,000 · 购买并装配", "₵16,000 · 购买并装配", "₵32,000 · 购买并装配",
+		"₵42,000 · 购买并装配", "₵75,000 · 购买并装配", "₵160,000 · 购买并装配"]
+	var buy_ok := buy_seen.size() == 8
+	for wb in want_buy:
+		buy_ok = buy_ok and buy_seen.count(wb) == 1
+	check("八档未拥有钮文案逐字（bp ₵6,000/14,000/32,000/75,000/160,000 · rg ₵6,500/16,000/42,000）",
+		buy_ok, str(buy_seen))
+	# 十行装备档规格标注（与 HDData.BACKPACKS/RIGS 逐行一致，文档序 bp0-5 → rg0-3）
+	var got_spec: Array = []
+	for gl in mk_labels:
+		var gt := (gl as Label).text
+		if gt.contains("×") and gt.contains(" 格"):
+			got_spec.append(gt)
+	var want_spec: Array = []
+	for bp_g in HDData.BACKPACKS:
+		var sp_g := "%d×%d = %d 格" % [int(bp_g["gw"]), int(bp_g["gh"]),
+			int(bp_g["gw"]) * int(bp_g["gh"])]
+		if int(bp_g["price"]) <= 0:
+			sp_g += " · 初始装备"
+		want_spec.append(sp_g)
+	for rg_g in HDData.RIGS:
+		var sp_r := "%d×%d = %d 格" % [int(rg_g["gw"]), int(rg_g["gh"]),
+			int(rg_g["gw"]) * int(rg_g["gh"])]
+		if int(rg_g["price"]) <= 0:
+			sp_r += " · 初始装备"
+		want_spec.append(sp_r)
+	check("十行装备档规格标注逐行对表（bp1 4×4=16…bp5 6×6=36 · rg1 4×3…rg3 5×4=20）",
+		got_spec == want_spec and got_spec.size() == 10, str(got_spec))
+	check("bp0/rg0 行规格位「4×3 = 12 格 · 初始装备」「4×2 = 8 格 · 初始装备」且无 ₵",
+		got_spec.size() == 10 and str(got_spec[0]) == "4×3 = 12 格 · 初始装备"
+			and str(got_spec[6]) == "4×2 = 8 格 · 初始装备"
+			and not str(got_spec[0]).contains("₵") and not str(got_spec[6]).contains("₵"),
+		"%s|%s" % [str(got_spec[0]) if got_spec.size() > 0 else "缺",
+			str(got_spec[6]) if got_spec.size() > 6 else "缺"])
+	# 买背包成交账目 + 提示（100,000-14,000=86,000）
+	main.lobby._buy_backpack("bp2")
+	check("买 bp2 成交：扣 ₵14,000 · 自动装配 · 入 owned · hint 报 GA 野战背包 5×4=20 格",
+		main.stash.cash == 86000 and main.stash.backpack_id == "bp2"
+			and main.stash.backpacks_owned.has("bp2")
+			and main.lobby._hint_label.text.contains(
+				"已购并装配：GA 野战背包（5×4=20 格）· 余 ₵86,000"),
+		main.lobby._hint_label.text)
+	main.lobby._refresh_all()   # 买后重渲染（照既有链显式刷页）
+	var mk_btns2: Array = []
+	_walk_buttons_doc(main.lobby._pages[2], mk_btns2)
+	var n_eq2 := 0
+	var n_fit2 := 0
+	var n_buy2 := 0
+	var bp0_fit_enabled := false
+	for b2 in mk_btns2:
+		var t2 := (b2 as Button).text
+		if t2 == "已装备":
+			n_eq2 += 1
+		elif t2 == "装配":
+			n_fit2 += 1
+			bp0_fit_enabled = bp0_fit_enabled or not (b2 as Button).disabled
+		elif t2.contains("购买并装配"):
+			n_buy2 += 1
+	check("买后重渲染三态翻转（装配×1=bp0 免费切回入口 · 已装备×2=bp2+rg0 · 购买×7）",
+		n_eq2 == 2 and n_fit2 == 1 and n_buy2 == 7 and bp0_fit_enabled,
+		"已装备=%d 装配=%d 购买=%d" % [n_eq2, n_fit2, n_buy2])
+	# 已购同档重复买：幂等拒不扣款（硬性要求——hint 以「买不了」开头）
+	main.lobby._buy_backpack("bp2")
+	check("重复买 bp2 拒（现金不变 · hint 买不了开头）", main.stash.cash == 86000
+		and main.lobby._hint_label.text.begins_with("买不了"),
+		main.lobby._hint_label.text)
+	# 现金不足拦截不扣款不装配
+	main.lobby._buy_backpack("bp5")
+	check("现金不足买 bp5 拒（₵160,000>余额 · 不扣款装配不变）",
+		main.stash.cash == 86000 and main.stash.backpack_id == "bp2",
+		"cash=%d bp=%s" % [main.stash.cash, main.stash.backpack_id])
+	# 免费切回 bp0 初始装备
+	main.lobby._equip_backpack("bp0")
+	check("免费切回 bp0（不扣款 · hint 报 DG 运动背包 4×3=12 格）",
+		main.stash.backpack_id == "bp0" and main.stash.cash == 86000
+			and main.lobby._hint_label.text.contains("已装配：DG 运动背包（4×3=12 格）"),
+		main.lobby._hint_label.text)
+	# 胸挂同链：rg2 成交 / 池外 rg9 拒 / rg0 免费切回
+	main.lobby._buy_rig("rg2")
+	check("买 rg2 成交：扣 ₵16,000 · 自动装配 · hint 报 G01 战术弹挂（5×3=15 格）",
+		main.stash.cash == 70000 and main.stash.rig_id == "rg2"
+			and main.stash.rigs_owned.has("rg2")
+			and main.lobby._hint_label.text.contains("已购并装配：G01 战术弹挂（5×3=15 格）"),
+		main.lobby._hint_label.text)
+	main.lobby._buy_rig("rg9")
+	check("胸挂池外 id rg9 拒（不扣款 · 装配不变 · hint 买不了开头）",
+		main.stash.cash == 70000 and main.stash.rig_id == "rg2"
+			and main.lobby._hint_label.text.begins_with("买不了"),
+		main.lobby._hint_label.text)
+	main.lobby._equip_rig("rg0")
+	check("免费切回 rg0（不扣款 · hint 报简易战术胸挂 4×2=8 格）",
+		main.stash.rig_id == "rg0" and main.stash.cash == 70000
+			and main.lobby._hint_label.text.contains("已装配：简易战术胸挂（4×2=8 格）"),
+		main.lobby._hint_label.text)
+	# ④ 仓库条标题改口径 + 右栏滚动提示行点名⑧区（页面随买链刷过，重新收数）
+	var mk_labels2: Array = []
+	_walk_labels_doc(main.lobby._pages[2], mk_labels2)
+	var ware_txt := ""
+	var hint_txt := ""
+	for gl2 in mk_labels2:
+		var gt2 := (gl2 as Label).text
+		if gt2.contains("（无上限）"):
+			ware_txt = gt2
+		if gt2.contains("▼ 右栏可往下滚"):
+			hint_txt = gt2
+	check("④仓库条标题改口径「仓库 %d 件（无上限）」（旧「仓库 N/N 格」随 BACKPACK_MAX 删除废弃）"
+			% main.stash.items.size(),
+		ware_txt != "" and ware_txt.contains("仓库 %d 件（无上限）" % main.stash.items.size())
+			and not ware_txt.contains("/"),
+		ware_txt)
+	check("右栏滚动提示行点名⑧背包·胸挂（保留 ▼ 右栏可往下滚防新区不可见）",
+		hint_txt.contains("⑧ 背包·胸挂") and hint_txt.contains("⑥ 投掷物/钥匙卡")
+			and hint_txt.contains("⑦ 医疗物资") and hint_txt.contains("⑤ 专属配件")
+			and hint_txt.contains("▼ 右栏可往下滚"),
+		hint_txt)
+	check("键盘链零回归：MARKET_SECS 仍 5（⑧区钮不占 ←/→ 导航域）",
+		main.lobby.MARKET_SECS == 5, "secs=%d" % main.lobby.MARKET_SECS)
+	# 夹具复位：装备档/现金回默认（照既有网格段复位先例，不污染下游经济夹具）
+	main.stash.backpacks_owned = [HDData.DEFAULT_BACKPACK]
+	main.stash.backpack_id = HDData.DEFAULT_BACKPACK
+	main.stash.rigs_owned = [HDData.DEFAULT_RIG]
+	main.stash.rig_id = HDData.DEFAULT_RIG
+	main.stash.cash = 0
+	main.stash.save()
+	main.lobby._refresh_all()
+
+	# ----- main 集成（终审 R2 高危收口）：信号 zone 串直通 / 拖放入库 / 装备档进局 -----
+	# 四条 Tab 信号连接（终审实锤：String→bool 签名断裂时处理器根本不被调、
+	# inv_place_item 无连接则拖放静默无效——is_connected 逐条锁）
+	check("main 集成：Tab 五信号全部已连接（含 inv_place_item）",
+		main.hud.inv_drop.is_connected(main._on_inv_drop)
+			and main.hud.inv_move.is_connected(main._on_inv_move)
+			and main.hud.inv_use.is_connected(main._on_inv_use)
+			and main.hud.inv_place_item.is_connected(main._on_inv_place_item))
+	main.loot.reset_all()
+	main.loot.secure_cap = 2
+	main.loot.set_loadout(Vector2i(5, 4), Vector2i(4, 2))   # 买 bp2 后局内 5×4（契约：_start_mission 同款）
+	check("main 集成：set_loadout 进局容量（bp2 5×4=20 格）",
+		main.loot.bag_cap() == 20 and main.loot.rig_cap() == 8)
+	main.loot.try_add_bag({"uid": "mig1", "name": "金条", "icon": "贵金属", "rarity": 4,
+		"value": 3000.0})
+	main._on_inv_place_item("bag", 0, "sec", 0, 0)
+	check("main._on_inv_place_item 精确锚迁移（bag→sec 落 (0,0)）",
+		main.loot.backpack.is_empty() and main.loot.secure.size() == 1
+			and int((main.loot.secure[0] as Dictionary).get("x", -1)) == 0
+			and int((main.loot.secure[0] as Dictionary).get("y", -1)) == 0)
+	main.loot.try_add_bag({"uid": "mig2", "name": "金条", "icon": "贵金属", "rarity": 4,
+		"value": 3000.0})
+	var mig_g0: int = main.loot.ground_count()
+	main.hud.inv_drop.emit("bag", 0)   # 信号链端到端：String 入参直通处理器（断裂则不执行）
+	check("X 信号链端到端（inv_drop(zone) 逐件落地）",
+		main.loot.backpack.is_empty() and main.loot.ground_count() == mig_g0 + 1)
+	main.loot.try_add_bag({"uid": "mig3", "name": "金条", "icon": "贵金属", "rarity": 4,
+		"value": 3000.0})
+	main.hud.inv_move.emit("bag", 0)
+	check("Z 信号链端到端（inv_move(bag) → 安全箱）",
+		main.loot.backpack.is_empty() and main.loot.secure.size() == 2)
+	main.loot.try_add_rig({"uid": "mig4", "name": "金条", "icon": "贵金属", "rarity": 4,
+		"value": 3000.0})
+	main.hud.inv_move.emit("rig", 0)
+	check("Z 信号链端到端（inv_move(rig) → 背包）",
+		main.loot.rig.is_empty() and main.loot.backpack.size() == 1)
+	main.hud.inv_use.emit("bag", 0)   # 空包 U：处理器被调（zone 串通）且 no-op 不炸
+	main.hud.inv_use.emit("sec", 0)   # sec 兜底拒用分支（HUD 拒后不发，此处直验处理器）
+	check("U 信号链端到端（空包/sec 拒用 no-op 不炸）", main.loot.backpack.size() == 1)
+	main.loot.reset_all()   # 夹具复位：清包/挂/地/动态容器
+	main.loot.secure_cap = main.stash.secure_slots
 	# §射速回归（射速问题三源定案修复：假半自动/帧量化九档/表值错位）：
 	#   ① 半自动三枪（pistol/sniper/sr25，表 auto=false）按住 60 帧（1s）只
 	#      发 1 弹——修复前无 tap 边沿门，pistol 按住 1s 连放 4 发（假半自动）；
@@ -6874,7 +7755,7 @@ func _run() -> void:
 	main._start_mission({"primary": "rifle", "secondary": "pistol"})
 	await frames(2)
 	for k in HDData.USE_KEYS:
-		main.loot.backpack.append(HDData.make_consumable(k))
+		check("物资 %s try_add_bag 入包（网格化）" % k, main.loot.try_add_bag(HDData.make_consumable(k)))
 	main.player.health = 40.0
 	main._route_key(KEY_3)
 	for i in 200:
@@ -6931,6 +7812,13 @@ func _run() -> void:
 	for i in 400:
 		main._step_mission(1.0 / 60.0)
 	check("付费撤离现金不足不能撤", main._raid_live and main.stash.cash == 500)
+	# 本段只验「付费扣 ₵800」——settle_contracts 会把此前各局攒下的 done 未领
+	# 合同与 value3k（loadout 携带值过 ₵3,000 阈）一并兑现，奖金额随进程漂移
+	# （终审 R2 第 3 连跑实锤 cash=3000=2000−800+多合同奖金）。全部标记已领
+	# （daily_contracts 非空即不重发——清空会被当日种子重灌 3 张），这段结算
+	# 零奖金、断言确定性（后续保险/改枪台段用独立 ST 实例不受影响）
+	for ct_c in main.stash.contracts:
+		(ct_c as Dictionary)["paid"] = true
 	main.stash.cash = 2000
 	var ex_n0: int = int(main.stash.stats["extracts"])
 	for i in 400:
@@ -7034,17 +7922,29 @@ func _run() -> void:
 			and int(main.loot._containers[cb_n].get("rolls", 0)) == 5,
 		"n=%d" % main.loot._containers.size())
 	main.loot.backpack.clear()
+	var g_pre_open: int = main.loot.ground_count()
 	main.loot._open(cb_n)
-	var boss_min_ok: bool = main.loot.backpack.size() == 5
-	for it_b in main.loot.backpack:
+	# 网格化（2026-12-29）：盒内大件（3×3 等）白包装不下时按「逐件逐出+价值守卫」
+	# 落地不销毁——断言改锁「入包+落地总数 = 5 件且全紫档+」，不锁包内件数
+	var boss_landed: Array = main.loot.backpack.duplicate()
+	for gi_b in range(g_pre_open, main.loot._ground.size()):
+		boss_landed.append(main.loot._ground[gi_b]["item"])
+	var boss_min_ok: bool = boss_landed.size() == 5
+	for it_b in boss_landed:
 		if int((it_b as Dictionary).get("rarity", 0)) < 3:
 			boss_min_ok = false
-	check("首领盒开出 5 件紫档及以上变卖物", boss_min_ok,
-		"n=%d" % main.loot.backpack.size())
+	check("首领盒开出 5 件紫档及以上变卖物（网格化后大件落地不销毁）", boss_min_ok,
+		"n=%d" % boss_landed.size())
 	# 2026-10-29 首领额外必掉五级甲（护甲机制高级甲来源）：掉落数 +1
-	var drop_ok: bool = main.loot.ground_count() == g_n0 + 3   # +随身双管老猎枪（2026-12-29 AI 持枪掉落）
+	# （地上精确 +3：随身双管老猎枪 + 五级甲 + 金件；盒内大件落地是 +3 之外的
+	# 网格化增量，故金件改「自 g_n0 起的落地件里有 ≥BOSS_DROP_MIN」的包含判定）
+	var drop_ok: bool = main.loot.ground_count() >= g_n0 + 3
 	if drop_ok:
-		drop_ok = int(main.loot._ground[main.loot._ground.size() - 2]["item"]["rarity"]) >= HDData.BOSS_DROP_MIN
+		drop_ok = false
+		for gi_c in range(g_n0, main.loot._ground.size()):
+			if int((main.loot._ground[gi_c]["item"] as Dictionary).get("rarity", 0)) >= HDData.BOSS_DROP_MIN:
+				drop_ok = true
+				break
 	check("首领阵亡掉落金色及以上", drop_ok, "ground=%d" % main.loot.ground_count())
 	# 小兵阵亡也出盒（普通 2 件）：reset 后找一名常规兵实链击杀
 	main.soldiers.reset_all()
@@ -7631,14 +8531,14 @@ func _run() -> void:
 	main.player.wear_armor(4)
 	main.player.hit(10.0, 500.0, 3)
 	check("碎甲保留甲等级（耐久 0）", main.player.armor_lv == 4 and main.player.armor == 0.0)
-	main.loot.backpack.append(HDData.make_consumable("plate"))
+	check("护甲板 try_add_bag 入包（网格化）", main.loot.try_add_bag(HDData.make_consumable("plate")))
 	main._use_item("plate")
 	for i in 200:
 		main._step_use(1.0 / 60.0)
 	check("碎甲后插护甲板恢复耐久", main.player.armor >= HDData.PLATE_ARMOR - 0.01,
 		"armor=%.1f" % main.player.armor)
 	main.player.wear_armor(0)
-	main.loot.backpack.append(HDData.make_consumable("plate"))
+	check("护甲板 try_add_bag 入包（第二块）", main.loot.try_add_bag(HDData.make_consumable("plate")))
 	main._use_item("plate")
 	for i in 200:
 		main._step_use(1.0 / 60.0)
@@ -7694,7 +8594,7 @@ func _run() -> void:
 	main.guns._equip("primary")
 	main.soldiers.reset_all()
 	# 背包开着按 3 不用物资
-	main.loot.backpack.append(HDData.make_consumable("medkit"))
+	check("医疗包 try_add_bag 入包（网格化）", main.loot.try_add_bag(HDData.make_consumable("medkit")))
 	main.player.health = 50.0
 	main._open_inventory()
 	main._route_key(KEY_3)
@@ -7872,3 +8772,20 @@ func _ext_names_has(world, want: String) -> bool:
 		if str(d["name"]) == want:
 			return true
 	return false
+
+
+## 文档序（先序 DFS）收集节点树下全部 Label（⑧区段序/规格标注断言用——
+## 栈遍历会倒序，这里递归保持插入顺序；同 _menu_labels_text 先例）
+func _walk_labels_doc(n: Node, out: Array) -> void:
+	for c in n.get_children():
+		if c is Label:
+			out.append(c as Label)
+		_walk_labels_doc(c, out)
+
+
+## 文档序收集节点树下全部 Button（⑧区三态钮计数/文案断言用）
+func _walk_buttons_doc(n: Node, out: Array) -> void:
+	for c in n.get_children():
+		if c is Button:
+			out.append(c as Button)
+		_walk_buttons_doc(c, out)

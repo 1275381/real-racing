@@ -1332,8 +1332,9 @@ func _fire_range() -> void:
 
 ## ④ 仓库·战利品条（由 _render_market 末尾调用）：段标题+紧凑战利品格+总资产/「一键变卖」钮。
 ## 紧凑格包进定高 ScrollContainer（两行窗口 ~100px）：仓库 deposit 逐件入库无封顶
-## （hd_stash.deposit 不裁件，连打两局不卖即 24 件 > BACKPACK_MAX 12），件数超窗竖向
-## 滚轮翻看、条高与件数解耦；「仓库 N/12 格」字样原样保留（超格不裁件是现状，不撒谎）
+## （hd_stash.deposit 不裁件，连打两局不卖即 24 件也全保留——2026-12-29 网格化后
+## 旧「背包 12 件」上限概念随 BACKPACK_MAX 一并删除），件数超窗竖向滚轮翻看、
+## 条高与件数解耦；标题如实报「仓库 N 件（无上限）」（超格不裁件是现状，不撒谎）
 func _render_warehouse_strip(pg: VBoxContainer) -> void:
 	var items: Array = _stash.items
 	var ware := PanelContainer.new()
@@ -1360,9 +1361,8 @@ func _render_warehouse_strip(pg: VBoxContainer) -> void:
 	wsp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	wsp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	whead.add_child(wsp)
-	whead.add_child(_mk_label("总资产 ₵%s（含现金） · 仓库 %d/%d 格" % [
-			_fmt(items_sum + maxi(0, _stash.cash)), items.size(), HDData.BACKPACK_MAX],
-			14, COL_ACCENT))
+	whead.add_child(_mk_label("总资产 ₵%s（含现金） · 仓库 %d 件（无上限）" % [
+			_fmt(items_sum + maxi(0, _stash.cash)), items.size()], 14, COL_ACCENT))
 	# 安全箱扩容（2026-10 带入即风险：阵亡保留格数，2 → 4）
 	var up_price: int = _stash.secure_up_price()
 	var sbtn := _mk_btn(("U · 安全箱扩容 %d→%d 格 ₵%s" % [_stash.secure_slots,
@@ -1989,7 +1989,7 @@ func _render_market(pg: VBoxContainer) -> void:
 			mhb.add_child(_mk_market_buy_btn(0, i))
 		grid.add_child(mrow)
 
-	# 右列：② 瞄具区 + ③ 极致备弹区 + ⑥ 投掷物/钥匙卡 + ⑦ 医疗物资 + ⑤ 专属配件
+	# 右列：② 瞄具区 + ③ 极致备弹区 + ⑥ 投掷物/钥匙卡 + ⑦ 医疗物资 + ⑧ 背包·胸挂 + ⑤ 专属配件
 	# ——包滚动容器（2026-11 合理性检查：右列新档就要 829 px、全拥有 1069 px，超出
 	# 1440×810 的可用高度，把 ④ 仓库条、提示行和底栏「G 靶场」一起挤出屏幕）。
 	# 区序（2026-12-21）：每局都要买的消耗品 ⑥⑦ 排在 ⑤ 之前——右栏可视高只有
@@ -2321,6 +2321,23 @@ func _render_market(pg: VBoxContainer) -> void:
 				show_hint("买不了：%s（满 %d 件或现金不足 ₵%s）" % [str(HDData.CONSUMABLES[kd0]["name"]),
 						HDData.CONSUMABLE_STOCK_MAX, _fmt(int(HDData.CONSUMABLE_BUY[kd0]))]))
 		mrow.add_child(mb)
+	# ⑧ 背包·胸挂区（2026-12-29 网格化改造）：主容器背包 6 档 + 副容器胸挂 4 档，
+	#    买断永久（阵亡不丢本体照 risers_owned 先例、只丢内容物），买即自动装配；
+	#    装配免费（含把高档切回 bp0/rg0 初始装备的回退路径）。卡片钮三态：
+	#    未拥有「₵N · 购买并装配」/已拥有未装备「装配」/已装备置灰「已装备」；
+	#    bp0/rg0（price=0）不显 ₵价、规格位代显「初始装备」。不占 ←/→ 导航域
+	#    （⑥⑦ 同款，MARKET_SECS 保持 5，键盘导航零变化）
+	right.add_child(_mk_sec_title(5, "⑧ 背包 · 胸挂（买断永久 · 阵亡只丢内容物 · 购买即自动装配）"))
+	for bpd in HDData.BACKPACKS:
+		var bpid := str(bpd["id"])
+		right.add_child(_gear_row(bpd, _stash.backpacks_owned.has(bpid),
+				_stash.backpack_id == bpid,
+				_buy_backpack.bind(bpid), _equip_backpack.bind(bpid)))
+	for rgd in HDData.RIGS:
+		var rgid2 := str(rgd["id"])
+		right.add_child(_gear_row(rgd, _stash.rigs_owned.has(rgid2),
+				_stash.rig_id == rgid2,
+				_buy_rig.bind(rgid2), _equip_rig.bind(rgid2)))
 	# ⑤ 专属配件区（2026-10 M14 护木/扩容匣；2026-10-25 MK4 全自动枪管并入；
 	# 2026-10-29 骨架狙击枪托 sniper 组并入；2026-12-21 ASH-12 强化高速旋风导气
 	# ash12 组并入——拥有 ash12 才显示，走 buy_m14_mod / m14_mods_on 同链）：
@@ -2380,8 +2397,9 @@ func _render_market(pg: VBoxContainer) -> void:
 	_render_warehouse_strip(pg)
 
 	# 右栏滚动提示（2026-12-21 用户「没有看到改动」——⑦区在右栏最底下，右栏可视
-	# 573px 装不下 959px 内容，且此前滚动条被超格挤出窗外，看不出还能往下滚）
-	var hint := _mk_label("鼠标：点「购买」成交   键盘：←→ 跨段 · ↑↓ 段内选 · 回车 成交 · ③ 区 B 换挡 空格 购弹 · U 安全箱扩容   ▼ 右栏可往下滚：⑥ 投掷物/钥匙卡 · ⑦ 医疗物资 · ⑤ 专属配件",
+	# 573px 装不下 959px 内容，且此前滚动条被超格挤出窗外，看不出还能往下滚；
+	# 2026-12-29 新增⑧背包·胸挂区同样沉在右栏底部，提示行同步点名防「没看到新区」）
+	var hint := _mk_label("鼠标：点「购买」成交   键盘：←→ 跨段 · ↑↓ 段内选 · 回车 成交 · ③ 区 B 换挡 空格 购弹 · U 安全箱扩容   ▼ 右栏可往下滚：⑥ 投掷物/钥匙卡 · ⑦ 医疗物资 · ⑧ 背包·胸挂 · ⑤ 专属配件",
 			13, _dim(0.45))
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pg.add_child(hint)
@@ -2500,6 +2518,111 @@ func _purchase_scope(sid: String) -> void:
 		return
 	show_hint("已购买：%s（余 ₵%s）—— 按 2 进改枪台装配" % [
 			String(sc.get("name", sid)), _fmt(maxi(0, _stash.cash))])
+
+
+## ⑧ 买背包装备档成交（唯一入口=交易行⑧区）：stash.buy_backpack 既有链
+## （已拥有幂等拒/钱不足拦截不扣款），成交即自动装配；提示带档位规格与余额
+func _buy_backpack(id: String) -> void:
+	var bp := HDData.backpack_by_id(id)
+	if _stash.buy_backpack(id):
+		show_hint("已购并装配：%s（%d×%d=%d 格）· 余 ₵%s" % [
+				str(bp["name"]), int(bp["gw"]), int(bp["gh"]),
+				int(bp["gw"]) * int(bp["gh"]), _fmt(maxi(0, _stash.cash))])
+	else:
+		show_hint("买不了：%s（已拥有或现金不足 ₵%s，现有 ₵%s）" % [
+				str(bp["name"]), _fmt(maxi(0, _to_int(bp["price"]))),
+				_fmt(maxi(0, _stash.cash))])
+
+
+## ⑧ 装配已拥有背包（免费，含把高档切回 bp0 初始装备的回退路径）
+func _equip_backpack(id: String) -> void:
+	var bp := HDData.backpack_by_id(id)
+	if _stash.equip_backpack(id):
+		show_hint("已装配：%s（%d×%d=%d 格）" % [
+				str(bp["name"]), int(bp["gw"]), int(bp["gh"]),
+				int(bp["gw"]) * int(bp["gh"])])
+	else:
+		show_hint("装配不了：%s（尚未拥有）" % str(bp["name"]))
+
+
+## ⑧ 买胸挂成交（同 _buy_backpack 语义，走 stash.buy_rig 既有链）
+func _buy_rig(id: String) -> void:
+	var rg := HDData.rig_by_id(id)
+	if _stash.buy_rig(id):
+		show_hint("已购并装配：%s（%d×%d=%d 格）· 余 ₵%s" % [
+				str(rg["name"]), int(rg["gw"]), int(rg["gh"]),
+				int(rg["gw"]) * int(rg["gh"]), _fmt(maxi(0, _stash.cash))])
+	else:
+		show_hint("买不了：%s（已拥有或现金不足 ₵%s，现有 ₵%s）" % [
+				str(rg["name"]), _fmt(maxi(0, _to_int(rg["price"]))),
+				_fmt(maxi(0, _stash.cash))])
+
+
+## ⑧ 装配已拥有胸挂（免费，含切回 rg0 初始装备）
+func _equip_rig(id: String) -> void:
+	var rg := HDData.rig_by_id(id)
+	if _stash.equip_rig(id):
+		show_hint("已装配：%s（%d×%d=%d 格）" % [
+				str(rg["name"]), int(rg["gw"]), int(rg["gh"]),
+				int(rg["gw"]) * int(rg["gh"])])
+	else:
+		show_hint("装配不了：%s（尚未拥有）" % str(rg["name"]))
+
+
+## ⑧ 装备档行（背包 6 档 / 胸挂 4 档共用，照 ② 区行式布局）：名称+规格信息+三态钮
+## ——未拥有「₵N · 购买并装配」（成交=buy）/已拥有未装备「装配」（免费=equip）/
+## 已装备置灰「已装备」；初始装备档（price=0）不显 ₵价、规格位代显「初始装备」。
+## 钮 clip_text（2026-12-21 右栏超格修复同款：不用长文案撑宽右栏）
+func _gear_row(def: Dictionary, owned: bool, equipped: bool, buy: Callable, equip: Callable) -> Control:
+	var row := PanelContainer.new()
+	row.add_theme_stylebox_override("panel", _panel_style(false, _dim(0.18), 4))
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 10)
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE   # 点击穿透到面板卡片
+	row.add_child(hb)
+	var gw := maxi(1, _to_int(def.get("gw", 1)))
+	var gh := maxi(1, _to_int(def.get("gh", 1)))
+	var price := maxi(0, _to_int(def.get("price", 0)))
+	hb.add_child(_mk_label(String(def.get("name", "")), 15,
+			_dim(0.45) if equipped else COL_TEXT))
+	var info := "%d×%d = %d 格" % [gw, gh, gw * gh]
+	if price <= 0:
+		info += " · 初始装备"   # bp0/rg0：价格位不显 ₵价
+	elif owned:
+		info += " · 已购"
+	var il := _mk_label(info, 12, _dim(0.5))
+	il.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	il.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	il.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	hb.add_child(il)
+	var btn := _mk_btn("", 13)
+	btn.clip_text = true
+	btn.tooltip_text = "%s（%d×%d = %d 格 · 买断永久，阵亡只丢内容物）" % [
+			String(def.get("name", "")), gw, gh, gw * gh]
+	# 170 裁字（回归门 R1：₵160,000 · 购买并装配 字宽 151 + 边距 23.5 > 170 可用
+	# 146.5）——加宽到 190 装下最长钮文案，行最小宽仍 ~285 < 右栏保底 560 不超窗
+	btn.custom_minimum_size = Vector2(190, 0)
+	btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	if equipped:
+		btn.text = "已装备"
+		_style_btn(btn, false, _dim(0.3), 12)
+		btn.disabled = true
+		# 置灰照常显自定义底形：normal 样式复制进 disabled 态 + 字色压暗
+		var sb_dis: StyleBoxFlat = btn.get_theme_stylebox("normal").duplicate()
+		btn.add_theme_stylebox_override("disabled", sb_dis)
+		btn.add_theme_color_override("font_disabled_color", _dim(0.35))
+	elif owned:
+		btn.text = "装配"
+		_style_btn(btn, true, COL_OK, 12)
+		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		btn.pressed.connect(equip)
+	else:
+		btn.text = "₵%s · 购买并装配" % _fmt(price)
+		_style_btn(btn, true, COL_ACCENT, 12)
+		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		btn.pressed.connect(buy)
+	hb.add_child(btn)
+	return row
 
 
 ## 当前购弹挡位发数（索引越界防御回绕）

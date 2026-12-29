@@ -13,9 +13,10 @@ signal menu_abort
 signal result_restart
 signal result_lobby
 signal inv_close
-signal inv_drop(from_secure: bool, idx: int)
-signal inv_move(from_secure: bool, idx: int)
-signal inv_use(from_secure: bool, idx: int)
+signal inv_drop(zone: String, idx: int)     # zone ∈ "bag"/"rig"/"sec"
+signal inv_move(zone: String, idx: int)     # Z 移入下一容器（目标映射在 main：bag→sec、rig/sec→bag）
+signal inv_use(zone: String, idx: int)      # U 使用（"sec" 由 HUD 直接拒，不发）
+signal inv_place_item(from_zone: String, idx: int, to_zone: String, x: int, y: int)  # 拖放精确锚
 signal pad_dist(v: float)        # 靶场平板：固定靶距滑条（拖动实时发）
 signal pad_mover(v: float)       # 靶场平板：移动靶滑条/三档快捷
 signal pad_mode(i: int)          # 靶场平板：移动速度四档按钮
@@ -32,6 +33,7 @@ const COL_OK := Color(0.49, 0.89, 0.66)
 const COL_LOW := Color(1.0, 0.48, 0.27)
 const COL_LOSE := Color(1.0, 0.35, 0.25)
 const SEG_N := 10                   # 血条段数
+const PIP_MAX := 12                 # HUD 背包格点上限：≤12 逐格 pip，>12 改比例条（36 pip 过密）
 const TOAST_MAX := 3                # toast 队列上限
 const TOAST_LIFE := 3.2
 const DESIGN_H := 810.0             # UI 设计基准高度（1440×810），缩放 = 视口高 / 此值
@@ -66,6 +68,7 @@ var _tut_text: Label
 var _tut_dots: Label
 var _bag_cap := -1
 var _pip_nodes: Array = []
+var _pip_fill: ColorRect = null     # >12 格时改比例条（锚点比例填充），pip 模式为 null
 var _score_label: Label
 var _pad: Control                  # 靶场控制平板面板（2026-11-01：桌面平板 UI）
 var _pad_slider: HSlider
@@ -133,16 +136,27 @@ var _result_stats: Label
 var _result_lines: VBoxContainer
 var _inv: Control
 var _inv_title: Label
-var _inv_grid: GridContainer
+var _inv_rig_label: Label
+var _inv_bag_label: Label
 var _inv_sec_label: Label
-var _inv_sec_row: HBoxContainer
 var _inv_detail: Label
+var _inv_help: Label
 var _inv_move_btn: Button
 var _inv_bag: Array = []
+var _inv_rig: Array = []
 var _inv_sec: Array = []
 var _inv_cap := 2
-var _inv_sel := 0
-var _inv_sel_secure := false
+var _inv_bp_dim := Vector2i(4, 3)   # 背包网格形状（默认 bp0；main 经 set_inv_dims/show 可选参同步装备档）
+var _inv_rig_dim := Vector2i(4, 2)  # 胸挂网格形状（默认 rg0）
+var _inv_zone := "bag"              # 选中栏："rig"/"bag"/"sec"
+var _inv_cx := 0                    # 选中格坐标（栏内本地 x）
+var _inv_cy := 0                    # 选中格坐标（栏内本地 y）
+var _inv_views := {}                # zone -> GridBagView（三栏自绘视图）
+var _inv_ghost: Control             # 拖放 ghost（全屏覆盖层，只画不收鼠标）
+var _inv_drag := {}                 # 非空 = 拖放中 {zone, idx, w, h, icon, rarity}
+var _inv_drag_pos := Vector2.ZERO   # ghost 左上角（本层全局坐标）
+var _inv_drag_off := Vector2.ZERO   # ghost 抓取偏移（居中跟随）
+var _inv_drag_over := ""            # 拖放悬停栏 zone（空 = 栏外）
 var _ads_on := false                # true = 开镜（准星隐藏 + 覆盖层）
 var _pulse_t := 0.0
 
@@ -557,30 +571,52 @@ func set_health(hp: float, max_hp: float) -> void:
 		seg.color = col if i < filled else Color(0.14, 0.18, 0.15, 0.9)
 
 
-func set_backpack(n: int, cap: int, sn: int = -1, scap: int = 0) -> void:
+## HUD 左下背包口径（2026-12-29 网格化）：n/cap、sn/scap、rn/rcap 全是「格」——
+## 占用格数/总格数（bag_used/bag_cap · rig_used/rig_cap · secure.size/secure_cap）。
+## rn<0 不显胸挂段（旧调用兼容）。pip=总格、亮=占用格；>12 格 pip 过密改比例条
+func set_backpack(n: int, cap: int, sn: int = 0, scap: int = 0, rn: int = -1, rcap: int = -1) -> void:
 	if _bag_pips == null:
 		setup()
 	var c := maxi(1, cap)
-	var nn := maxi(0, n)
-	if c != _bag_cap:                # 容量变化才重建格点
+	var nn := clampi(maxi(0, n), 0, c)
+	if c != _bag_cap:                # 容量变化才重建格点/比例条
 		_bag_cap = c
 		for p in _bag_pips.get_children():
 			_bag_pips.remove_child(p)
 			p.queue_free()
 		_pip_nodes.clear()
-		for i in c:
-			var pip := ColorRect.new()
-			pip.custom_minimum_size = Vector2(10, 10)
-			pip.color = Color(0.14, 0.18, 0.15, 0.9)
-			pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			_bag_pips.add_child(pip)
-			_pip_nodes.append(pip)
+		_pip_fill = null
+		if c <= PIP_MAX:             # ≤12 格：逐格 pip（白包 4×3=12 保持旧观感）
+			for i in c:
+				var pip := ColorRect.new()
+				pip.custom_minimum_size = Vector2(10, 10)
+				pip.color = Color(0.14, 0.18, 0.15, 0.9)
+				pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				_bag_pips.add_child(pip)
+				_pip_nodes.append(pip)
+		else:                        # 大包：按比例条形（底 160×10 + 锚点比例填充）
+			var bg := ColorRect.new()
+			bg.custom_minimum_size = Vector2(160, 10)
+			bg.color = Color(0.14, 0.18, 0.15, 0.9)
+			bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_bag_pips.add_child(bg)
+			var fill := ColorRect.new()
+			fill.color = Color(1.0, 0.7, 0.36, 0.95)
+			fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			bg.add_child(fill)
+			fill.set_anchors_preset(Control.PRESET_FULL_RECT)
+			fill.anchor_right = 0.0
+			_pip_fill = fill
+	if _pip_fill != null:
+		_pip_fill.anchor_right = float(nn) / float(c)
 	for i in _pip_nodes.size():
 		var pip2 := _pip_nodes[i] as ColorRect
 		pip2.color = Color(1.0, 0.7, 0.36, 0.95) if i < nn else Color(0.14, 0.18, 0.15, 0.9)
-	_bag_label.text = "背包 %d/%d" % [nn, c]
+	_bag_label.text = "背包 %d/%d 格" % [nn, c]
+	if rn >= 0 and rcap > 0:
+		_bag_label.text += " · 胸挂 %d/%d 格" % [maxi(0, rn), rcap]
 	if scap > 0:
-		_bag_label.text += " · 安全箱 %d/%d · Tab 整理" % [maxi(0, sn), scap]
+		_bag_label.text += " · 安全箱 %d/%d 格 · Tab 整理" % [maxi(0, sn), scap]
 
 
 ## 开镜覆盖层：kind 画分划，on 开关；on=true 时准星隐藏（ads>0.5 由 main 判定）
@@ -1587,8 +1623,12 @@ func _input(event: InputEvent) -> void:
 
 # ================= Tab 背包 =================
 
-## 背包面板：12 格背包（4×3）+ 安全箱行 + 选中详情 + 丢弃/移入安全箱按钮。
-## 鼠标点格选中、按钮执行；键盘 ←→↑↓ 选 · X 丢弃 · Z 移入/取出安全箱 · Tab/Esc 关
+## 三栏网格背包（三角洲式占格）：胸挂 / 背包 / 安全箱各一个自绘 GridBagView
+## （_draw 网格线 + 跨格品质色块 + 徽标 + 选中框；GridContainer 无跨格合并）。
+## 选中模型 = 栏 zone + 格坐标 (cx, cy)，选中格落在物品矩形内即选中该物品。
+## 鼠标：左键点格选中、按住拖起（ghost 跟随）拖到任一栏目标格松手 → inv_place_item；
+## 键盘：←→↑↓ 格坐标移动（不回绕，↑↓ 越栏顶/底切栏）· X 丢弃 · Z 移入下一容器
+## · U 使用（胸挂件同权可用，安全箱拒用）· Tab/Esc 关
 func _build_inventory() -> void:
 	_inv = Control.new()
 	_inv.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1611,19 +1651,32 @@ func _build_inventory() -> void:
 	panel.add_child(v)
 	_inv_title = _mk_label("背包", 18, COL_ACCENT)
 	v.add_child(_inv_title)
-	v.add_child(_mk_label("阵亡丢失背包与随身装备 · 安全箱里的物品阵亡保留 · 整理时敌人不会停手", 12, _dim(0.55)))
-	_inv_grid = GridContainer.new()
-	_inv_grid.columns = 4
-	_inv_grid.add_theme_constant_override("h_separation", 6)
-	_inv_grid.add_theme_constant_override("v_separation", 6)
-	v.add_child(_inv_grid)
-	_inv_sec_label = _mk_label("安全箱", 14, COL_OK)
-	v.add_child(_inv_sec_label)
-	_inv_sec_row = HBoxContainer.new()
-	_inv_sec_row.add_theme_constant_override("separation", 6)
-	v.add_child(_inv_sec_row)
+	v.add_child(_mk_label("阵亡丢失背包与胸挂内容物（装备本体·安全箱保留） · 整理时敌人不会停手", 12, _dim(0.55)))
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 16)
+	v.add_child(cols)
+	# 三栏：胸挂 → 背包 → 安全箱（栏序同时是 ↑↓ 跨栏序与 Z 移件视野序）
+	for meta in [{"zone": "rig", "name": "胸挂"}, {"zone": "bag", "name": "背包"},
+			{"zone": "sec", "name": "安全箱"}]:
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 4)
+		cols.add_child(col)
+		var head := _mk_label(String(meta["name"]), 14, COL_OK if meta["zone"] == "sec" else COL_TEXT)
+		col.add_child(head)
+		var view := GridBagView.new()
+		view.setup(self, String(meta["zone"]))
+		col.add_child(view)
+		_inv_views[String(meta["zone"])] = view
+		if meta["zone"] == "rig":
+			_inv_rig_label = head
+		elif meta["zone"] == "bag":
+			_inv_bag_label = head
+		else:
+			_inv_sec_label = head
 	_inv_detail = _mk_label("", 13, COL_TEXT)
 	v.add_child(_inv_detail)
+	_inv_help = _mk_label("←→↑↓ 选格（↑↓ 跨栏） · 左键拖放摆位 · X 丢弃 · Z 移入下一容器 · U 使用", 12, _dim(0.5))
+	v.add_child(_inv_help)
 	var btns := HBoxContainer.new()
 	btns.add_theme_constant_override("separation", 10)
 	v.add_child(btns)
@@ -1639,6 +1692,14 @@ func _build_inventory() -> void:
 	var bclose := _inv_btn("Tab · 关闭")
 	bclose.pressed.connect(func(): inv_close.emit())
 	btns.add_child(bclose)
+	# 拖放落点兜底：松手在栏外（暗幕/面板缝隙）= 取消拖拽，物品原地放回
+	dim.gui_input.connect(func(ev: InputEvent): _inv_cancel_on_release(ev))
+	panel.gui_input.connect(func(ev: InputEvent): _inv_cancel_on_release(ev))
+	# 拖放 ghost：最顶全屏覆盖层，只画不收鼠标（MOUSE_FILTER_IGNORE）
+	var ghost := DragGhost.new()
+	ghost.attach(self)
+	_inv_ghost = ghost
+	_inv.add_child(_inv_ghost)
 	_base.add_child(_inv)
 
 
@@ -1659,132 +1720,288 @@ func _inv_btn(txt: String) -> Button:
 	return b
 
 
-func show_inventory(bag: Array, sec: Array, cap: int) -> void:
+## main 可在 loot.set_loadout 处同步装备档网格形状（bp2=5×4 / rg3=5×4 等）；
+## 未同步时沿用上次形状（初始 bp0 4×3 / rg0 4×2），只影响栅格观感，
+## 占用/容量计数以 set_backpack 的格数口径为准
+func set_inv_dims(bag_dim: Vector2i, rig_dim: Vector2i) -> void:
+	if bag_dim.x > 0 and bag_dim.y > 0:
+		_inv_bp_dim = Vector2i(maxi(1, bag_dim.x), maxi(1, bag_dim.y))
+	if rig_dim.x > 0 and rig_dim.y > 0:
+		_inv_rig_dim = Vector2i(maxi(1, rig_dim.x), maxi(1, rig_dim.y))
+
+
+func show_inventory(bag: Array, rig: Array, sec: Array, cap: int,
+		bag_dim: Vector2i = Vector2i.ZERO, rig_dim: Vector2i = Vector2i.ZERO) -> void:
 	if _inv == null:
 		setup()
 	inv_visible = true
 	_inv.visible = true
-	_inv_sel = 0
-	_inv_sel_secure = false
-	refresh_inventory(bag, sec, cap)
+	_inv_drag = {}
+	_inv_drag_over = ""
+	_inv_zone = "bag"
+	_inv_cx = 0
+	_inv_cy = 0
+	refresh_inventory(bag, rig, sec, cap, bag_dim, rig_dim)
 
 
 func hide_inventory() -> void:
 	inv_visible = false
+	_inv_drag = {}
 	if _inv != null:
 		_inv.visible = false
 
 
-func refresh_inventory(bag: Array, sec: Array, cap: int) -> void:
+## 三栏刷新：可选尾参传 Vector2i 形状（ZERO = 沿用上次）。三个数组是 loot 的
+## 引用——main 改完 loot 再调这里，重画零拷贝
+func refresh_inventory(bag: Array, rig: Array, sec: Array, cap: int,
+		bag_dim: Vector2i = Vector2i.ZERO, rig_dim: Vector2i = Vector2i.ZERO) -> void:
 	_inv_bag = bag
+	_inv_rig = rig
 	_inv_sec = sec
-	_inv_cap = cap
-	var lst: Array = _inv_sec if _inv_sel_secure else _inv_bag
-	if lst.is_empty():
-		# 当前一侧空了：落到另一侧
-		_inv_sel_secure = not _inv_sel_secure and not _inv_sec.is_empty()
-		lst = _inv_sec if _inv_sel_secure else _inv_bag
-	_inv_sel = clampi(_inv_sel, 0, maxi(0, lst.size() - 1))
-	var bag_v := 0
-	for it in bag:
-		bag_v += int(float((it as Dictionary).get("value", 0)))
-	var sec_v := 0
-	for it in sec:
-		sec_v += int(float((it as Dictionary).get("value", 0)))
-	_inv_title.text = "背包 %d/%d · ₵%s" % [bag.size(), HDData.BACKPACK_MAX, _fmt(bag_v)]
-	_inv_sec_label.text = "安全箱 %d/%d · ₵%s（阵亡保留）" % [sec.size(), cap, _fmt(sec_v)]
-	for ch in _inv_grid.get_children():
-		_inv_grid.remove_child(ch)
-		ch.queue_free()
-	for i in HDData.BACKPACK_MAX:
-		var it: Dictionary = bag[i] if i < bag.size() else {}
-		_inv_grid.add_child(_inv_cell(it, false, i))
-	for ch in _inv_sec_row.get_children():
-		_inv_sec_row.remove_child(ch)
-		ch.queue_free()
-	for i in cap:
-		var it2: Dictionary = sec[i] if i < sec.size() else {}
-		_inv_sec_row.add_child(_inv_cell(it2, true, i))
-	var cur: Dictionary = {}
-	if _inv_sel < lst.size():
-		cur = lst[_inv_sel]
-	if cur.is_empty():
-		_inv_detail.text = "背包空空 —— 搜箱子去"
-	else:
-		var rid := clampi(int(cur.get("rarity", 0)), 0, 6)
-		_inv_detail.text = "%s · %s · ₵%s" % [String(cur.get("name", "")),
-				String(HDData.RARITY[rid]["name"]), _fmt(int(float(cur.get("value", 0))))]
-		_inv_detail.add_theme_color_override("font_color", HDData.RARITY[rid]["color"])
-	_inv_move_btn.text = "Z · 取回背包" if _inv_sel_secure else "Z · 放入安全箱"
+	_inv_cap = maxi(1, cap)
+	set_inv_dims(bag_dim, rig_dim)
+	# 场上件锚格超出当前形状 → 长栅格容纳（防御：正常 loot 链不会越界摆放）
+	_inv_bp_dim = _absorb_dims(bag, _inv_bp_dim)
+	_inv_rig_dim = _absorb_dims(rig, _inv_rig_dim)
+	var zd := _inv_zone_dims(_inv_zone)
+	_inv_cx = clampi(_inv_cx, 0, maxi(0, zd.x - 1))
+	_inv_cy = clampi(_inv_cy, 0, maxi(0, zd.y - 1))
+	var dims := {"rig": _inv_rig_dim, "bag": _inv_bp_dim, "sec": HDData.secure_dims(_inv_cap)}
+	var arrs := {"rig": rig, "bag": bag, "sec": sec}
+	for z in dims:
+		var view := _inv_views[z] as GridBagView
+		view.set_dims(dims[z].x, dims[z].y, arrs[z])
+		view.queue_redraw()
+	_inv_rig_label.text = "胸挂 %d/%d 格 · ₵%s" % [HDData.grid_used_cells(rig),
+			_inv_rig_dim.x * _inv_rig_dim.y, _fmt(_arr_value(rig))]
+	_inv_bag_label.text = "背包 %d/%d 格 · ₵%s" % [HDData.grid_used_cells(bag),
+			_inv_bp_dim.x * _inv_bp_dim.y, _fmt(_arr_value(bag))]
+	_inv_sec_label.text = "安全箱 %d/%d 格 · ₵%s（阵亡保留）" % [HDData.grid_used_cells(sec),
+			_inv_cap, _fmt(_arr_value(sec))]
+	_inv_refresh_detail()
+	match _inv_zone:
+		"rig":
+			_inv_move_btn.text = "Z · 移入背包"
+		"sec":
+			_inv_move_btn.text = "Z · 取回背包"
+		_:
+			_inv_move_btn.text = "Z · 放入安全箱"
 
 
-func _inv_cell(it: Dictionary, secure: bool, idx: int) -> PanelContainer:
-	var cell := PanelContainer.new()
-	cell.custom_minimum_size = Vector2(150, 50)
-	cell.mouse_filter = Control.MOUSE_FILTER_STOP
-	var sel := secure == _inv_sel_secure and idx == _inv_sel and not it.is_empty()
-	var col := _dim(0.18)
-	if not it.is_empty():
-		col = HDData.RARITY[clampi(int(it.get("rarity", 0)), 0, 6)]["color"]
-	var sb := _sb_flat(Color(0.05 + col.r * 0.08, 0.07 + col.g * 0.08, 0.06 + col.b * 0.08, 0.9),
-			COL_ACCENT if sel else Color(col.r, col.g, col.b, 0.7), 3 if sel else 1)
-	sb.set_content_margin_all(5)
-	cell.add_theme_stylebox_override("panel", sb)
-	var hb := VBoxContainer.new()
-	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hb.add_theme_constant_override("separation", 0)
-	cell.add_child(hb)
-	if it.is_empty():
-		hb.add_child(_mk_label("（空）" if not secure else "（空 · 保险格）", 11, _dim(0.3)))
-	else:
-		var nm := _mk_label("%s %s" % [HDData.norm_icon(String(it.get("icon", ""))), String(it.get("name", ""))], 12, col)
-		nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		nm.custom_minimum_size = Vector2(138, 0)
-		hb.add_child(nm)
-		hb.add_child(_mk_label("₵" + _fmt(int(float(it.get("value", 0)))), 11, COL_OK))
-		cell.gui_input.connect(func(ev: InputEvent):
-			if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed \
-					and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
-				_inv_sel_secure = secure
-				_inv_sel = idx
-				refresh_inventory(_inv_bag, _inv_sec, _inv_cap))
-	return cell
+## 栏名 → 网格形状（安全箱按格数推 secure_dims：cells==slots）
+func _inv_zone_dims(zone: String) -> Vector2i:
+	match zone:
+		"rig":
+			return _inv_rig_dim
+		"sec":
+			return HDData.secure_dims(_inv_cap)
+	return _inv_bp_dim
+
+
+## 栏名 → 内容数组（未知栏回背包）
+func _inv_zone_arr(zone: String) -> Array:
+	match zone:
+		"rig":
+			return _inv_rig
+		"sec":
+			return _inv_sec
+	return _inv_bag
+
+
+## 栏内格坐标 → 占住该格的物品下标（无 → -1）
+func _inv_idx_at(zone: String, cx: int, cy: int) -> int:
+	var arr := _inv_zone_arr(zone)
+	for i in arr.size():
+		var it := arr[i] as Dictionary
+		var d := HDData.item_dims(it)
+		var ix := int(it.get("x", 0))
+		var iy := int(it.get("y", 0))
+		if cx >= ix and cx < ix + d.x and cy >= iy and cy < iy + d.y:
+			return i
+	return -1
+
+
+static func _arr_value(arr: Array) -> int:
+	var tv := 0
+	for it in arr:
+		tv += int(float((it as Dictionary).get("value", 0)))
+	return tv
+
+
+## 场上件锚格+占格超出形状 → 长到能容纳（散件缺 x/y 按 (0,0) 计，不撑界）
+static func _absorb_dims(arr: Array, d: Vector2i) -> Vector2i:
+	var out := d
+	for it in arr:
+		if typeof(it) != TYPE_DICTIONARY:
+			continue
+		var dd := HDData.item_dims(it)
+		var ix := maxi(0, int((it as Dictionary).get("x", 0)))
+		var iy := maxi(0, int((it as Dictionary).get("y", 0)))
+		out.x = maxi(out.x, ix + dd.x)
+		out.y = maxi(out.y, iy + dd.y)
+	return out
+
+
+## 详情行：选中格落在某件矩形内 → 该件名称/品质/₵价/占格；空格 → 分栏提示
+func _inv_refresh_detail() -> void:
+	var arr := _inv_zone_arr(_inv_zone)
+	var idx := _inv_idx_at(_inv_zone, _inv_cx, _inv_cy)
+	if idx < 0:
+		match _inv_zone:
+			"rig":
+				_inv_detail.text = "胸挂空 —— 钥匙·物资放胸挂同样认（开锁/快捷键同权）"
+			"sec":
+				_inv_detail.text = "安全箱空 —— 放进来阵亡也不丢"
+			_:
+				_inv_detail.text = "背包空空 —— 搜箱子去"
+		_inv_detail.add_theme_color_override("font_color", _dim(0.5))
+		return
+	var cur: Dictionary = arr[idx]
+	var rid := clampi(int(cur.get("rarity", 0)), 0, 6)
+	var d := HDData.item_dims(cur)
+	_inv_detail.text = "%s · %s · ₵%s · 占格 %d×%d%s" % [String(cur.get("name", "")),
+			String(HDData.RARITY[rid]["name"]), _fmt(int(float(cur.get("value", 0)))),
+			d.x, d.y, "（安全箱内 U 拒用）" if _inv_zone == "sec" else ""]
+	_inv_detail.add_theme_color_override("font_color", HDData.RARITY[rid]["color"])
+
+
+## 栏序：↑↓ 跨栏序 = Z 移件视野序（胸挂→背包→安全箱）
+const INV_ZONES := ["rig", "bag", "sec"]
+
+
+## 鼠标/键盘共用选中（view 松手或点击时回填）
+func _inv_select(zone: String, cx: int, cy: int) -> void:
+	_inv_zone = zone
+	_inv_cx = cx
+	_inv_cy = cy
+	refresh_inventory(_inv_bag, _inv_rig, _inv_sec, _inv_cap)
 
 
 func _inv_act_drop() -> void:
-	var lst: Array = _inv_sec if _inv_sel_secure else _inv_bag
-	if _inv_sel < lst.size():
-		inv_drop.emit(_inv_sel_secure, _inv_sel)
+	var idx := _inv_idx_at(_inv_zone, _inv_cx, _inv_cy)
+	if idx >= 0:
+		inv_drop.emit(_inv_zone, idx)
+		refresh_inventory(_inv_bag, _inv_rig, _inv_sec, _inv_cap)
 
 
+## U 使用：胸挂件与背包件同权（main 走 _use_item(kind, zone) 精确扣）；安全箱拒用
 func _inv_act_use() -> void:
-	var lst: Array = _inv_sec if _inv_sel_secure else _inv_bag
-	if _inv_sel < lst.size():
-		inv_use.emit(_inv_sel_secure, _inv_sel)
+	var idx := _inv_idx_at(_inv_zone, _inv_cx, _inv_cy)
+	if idx < 0:
+		return
+	if _inv_zone == "sec":
+		toast("安全箱里的物资不能直接用 —— 先 Z 取回背包", COL_LOW)
+		return
+	inv_use.emit(_inv_zone, idx)
 
 
+## Z 移入下一容器：背包→安全箱、胸挂→背包、安全箱→背包（目标映射在 main）
 func _inv_act_move() -> void:
-	var lst: Array = _inv_sec if _inv_sel_secure else _inv_bag
-	if _inv_sel < lst.size():
-		inv_move.emit(_inv_sel_secure, _inv_sel)
+	var idx := _inv_idx_at(_inv_zone, _inv_cx, _inv_cy)
+	if idx < 0:
+		return
+	match _inv_zone:
+		"rig":
+			inv_move.emit("rig", idx)
+		"sec":
+			inv_move.emit("sec", idx)
+		_:
+			inv_move.emit("bag", idx)
+	refresh_inventory(_inv_bag, _inv_rig, _inv_sec, _inv_cap)
 
 
-## 键盘选格：背包 4 列网格内移动；↓ 出最后一行进安全箱行，↑ 回网格
+## 键盘格坐标导航：←→ 栏内移动（边界不回绕）；↓ 栏底切下一栏、↑ 栏顶切上一栏
+## （栏序 胸挂→背包→安全箱），切栏后 cx 钳进新栏宽、cy 落顶行/底行
 func _inv_step(dx: int, dy: int) -> void:
-	if _inv_sel_secure:
-		if dy < 0:
-			_inv_sel_secure = false
-			_inv_sel = clampi(_inv_bag.size() - 1, 0, HDData.BACKPACK_MAX - 1)
-		else:
-			_inv_sel = clampi(_inv_sel + dx, 0, maxi(0, _inv_sec.size() - 1))
+	var zd := _inv_zone_dims(_inv_zone)
+	var nx := clampi(_inv_cx + dx, 0, maxi(0, zd.x - 1))
+	var ny := clampi(_inv_cy + dy, 0, maxi(0, zd.y - 1))
+	if dy > 0 and _inv_cy >= zd.y - 1 and ny == _inv_cy:
+		_inv_switch_zone(1, 0)          # 越栏底 → 下一栏顶行
+	elif dy < 0 and _inv_cy <= 0 and ny == _inv_cy:
+		_inv_switch_zone(-1, -1)        # 越栏顶 → 上一栏底行
 	else:
-		var n := _inv_sel + dx + dy * 4
-		if dy > 0 and n >= _inv_bag.size() and not _inv_sec.is_empty():
-			_inv_sel_secure = true
-			_inv_sel = 0
-		else:
-			_inv_sel = clampi(n, 0, maxi(0, _inv_bag.size() - 1))
-	refresh_inventory(_inv_bag, _inv_sec, _inv_cap)
+		_inv_cx = nx
+		_inv_cy = ny
+	refresh_inventory(_inv_bag, _inv_rig, _inv_sec, _inv_cap)
+
+
+func _inv_switch_zone(dir: int, cy_at: int) -> void:
+	var i := INV_ZONES.find(_inv_zone) + dir
+	if i < 0 or i >= INV_ZONES.size():
+		return
+	_inv_zone = INV_ZONES[i]
+	var zd := _inv_zone_dims(_inv_zone)
+	_inv_cx = clampi(_inv_cx, 0, maxi(0, zd.x - 1))
+	_inv_cy = zd.y - 1 if cy_at < 0 else clampi(cy_at, 0, maxi(0, zd.y - 1))
+
+
+# ---- 拖放（抓起 ghost → 目标格松手 → inv_place_item；失败原地放回 + 提示） ----
+
+func _inv_begin_drag(zone: String, idx: int, grab_at: Vector2) -> void:
+	var arr := _inv_zone_arr(zone)
+	if idx < 0 or idx >= arr.size():
+		return
+	var it := arr[idx] as Dictionary
+	var d := HDData.item_dims(it)
+	_inv_drag = {"zone": zone, "idx": idx, "w": d.x, "h": d.y,
+			"icon": HDData.norm_icon(String(it.get("icon", ""))),
+			"rarity": clampi(int(it.get("rarity", 0)), 0, 6)}
+	_inv_drag_off = Vector2(float(d.x), float(d.y)) * GridBagView.CELL * 0.5
+	_inv_drag_pos = grab_at - _inv_drag_off
+	_inv_drag_over = zone
+	_inv_redraw_all()
+
+
+## 松手在栏外（暗幕/面板缝隙）：取消拖拽（件从未离位 = 原地放回）
+func _inv_cancel_on_release(ev: InputEvent) -> void:
+	if _inv_drag.is_empty():
+		return
+	if ev is InputEventMouseButton and not (ev as InputEventMouseButton).pressed \
+			and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		_inv_cancel_drag()
+
+
+func _inv_cancel_drag() -> void:
+	_inv_drag = {}
+	_inv_drag_over = ""
+	_inv_redraw_all()
+
+
+func _inv_redraw_all() -> void:
+	for z in _inv_views:
+		(_inv_views[z] as GridBagView).queue_redraw()
+	if _inv_ghost != null:
+		_inv_ghost.queue_redraw()
+
+
+## 松手：目标格 = 指针格（钳位让 w×h 不出界）。HUD 先用 grid_fits_at 预检
+## （与 loot.place_item 同口径：同栏挪位先摘自己再验）——不通过直接提示「放不下」
+## 不发信号（物品原地放回）；通过则发 inv_place_item，loot 是唯一权威
+func _inv_end_drag(view: GridBagView, at_local: Vector2) -> void:
+	if _inv_drag.is_empty() or view == null:
+		return
+	var from := String(_inv_drag["zone"])
+	var idx := int(_inv_drag["idx"])
+	var dw := int(_inv_drag["w"])
+	var dh := int(_inv_drag["h"])
+	var cx := clampi(int(at_local.x / GridBagView.CELL), 0, maxi(0, view.gw - 1))
+	var cy := clampi(int(at_local.y / GridBagView.CELL), 0, maxi(0, view.gh - 1))
+	var ax := maxi(0, mini(cx, view.gw - dw))
+	var ay := maxi(0, mini(cy, view.gh - dh))
+	_inv_drag = {}
+	_inv_drag_over = ""
+	var dst := _inv_zone_arr(view.zone)
+	var rest: Array = dst.duplicate()
+	if view.zone == from and idx >= 0 and idx < rest.size():
+		rest.remove_at(idx)   # 同栏挪位：先摘自己再验（防止被自身旧占格误判碰撞）
+	if not HDData.grid_fits_at(view.gw, view.gh, rest, ax, ay, dw, dh):
+		_inv_redraw_all()
+		refresh_inventory(_inv_bag, _inv_rig, _inv_sec, _inv_cap)
+		toast("放不下 —— 目标格被占或形状不通", COL_LOW)
+		return
+	inv_place_item.emit(from, idx, view.zone, ax, ay)
+	refresh_inventory(_inv_bag, _inv_rig, _inv_sec, _inv_cap)
 
 
 # ================= 每帧衰减 =================
@@ -2143,3 +2360,171 @@ class HitIndicator extends Control:
 			var l := c + Vector2(cos(ang - 0.09), sin(ang - 0.09)) * (R + 4.0)
 			var r := c + Vector2(cos(ang + 0.09), sin(ang + 0.09)) * (R + 4.0)
 			draw_colored_polygon(PackedVector2Array([l, tip, r]), Color(1.0, 0.18, 0.12, 0.85 * k))
+
+
+## 网格栏视图（Tab 背包三栏之一）：自绘网格线 + 跨格品质色块（低饱和底 + 描边）
+## + 徽标/名称省略号 + 当前格橙色选中框 + 拖放落点预览（可行绿框/冲突红框）。
+## GridContainer 无法跨格合并故手绘；CELL=44px（红包 6×6=264px，面板总高 ≈620px
+## 装 810 设计高）。占格块按物品锚格 (x,y) 与 w×h 画
+class GridBagView extends Control:
+	const CELL := 44.0
+	const COL_GRID := Color(1, 1, 1, 0.08)
+	const COL_BG := Color(0.05, 0.08, 0.06, 0.9)
+	const COL_NAME := Color(0.9, 0.92, 0.88)
+	const COL_VALUE := Color(0.49, 0.89, 0.66)
+
+	var hud: HDHud = null           # 外层 HUD（选中格/拖放态/信号 emit 的回查）
+	var zone := "bag"
+	var gw := 4
+	var gh := 3
+	var items: Array = []
+	var _mouse := Vector2(-1, -1)   # 本地鼠标（出栏 = -1）
+
+	func setup(owner: HDHud, z: String) -> void:
+		hud = owner
+		zone = z
+		mouse_filter = Control.MOUSE_FILTER_STOP
+
+	func set_dims(w: int, h: int, arr: Array) -> void:
+		gw = maxi(1, w)
+		gh = maxi(1, h)
+		items = arr
+		custom_minimum_size = Vector2(float(gw) * CELL, float(gh) * CELL)
+
+	func _cell_of(local: Vector2) -> Vector2i:
+		return Vector2i(clampi(int(local.x / CELL), 0, gw - 1),
+				clampi(int(local.y / CELL), 0, gh - 1))
+
+	func _item_idx_at(cell: Vector2i) -> int:
+		for i in items.size():
+			var it := items[i] as Dictionary
+			var d := HDData.item_dims(it)
+			var ix := int(it.get("x", 0))
+			var iy := int(it.get("y", 0))
+			if cell.x >= ix and cell.x < ix + d.x and cell.y >= iy and cell.y < iy + d.y:
+				return i
+		return -1
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseMotion:
+			_mouse = event.position
+			if hud != null and not hud._inv_drag.is_empty():
+				hud._inv_drag_pos = get_global_transform() * event.position - hud._inv_drag_off
+				if hud._inv_drag_over != zone:
+					hud._inv_drag_over = zone
+					hud._inv_redraw_all()
+			queue_redraw()
+		elif event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index != MOUSE_BUTTON_LEFT:
+				return
+			var cell := _cell_of(mb.position)
+			if hud != null:
+				hud._inv_select(zone, cell.x, cell.y)
+				if mb.pressed:
+					var idx := _item_idx_at(cell)
+					if idx >= 0:
+						hud._inv_begin_drag(zone, idx, get_global_transform() * mb.position)
+				elif not hud._inv_drag.is_empty():
+					hud._inv_end_drag(self, mb.position)
+			queue_redraw()
+			accept_event()
+
+	func _draw() -> void:
+		var w := float(gw) * CELL
+		var h := float(gh) * CELL
+		draw_rect(Rect2(0, 0, w, h), COL_BG)
+		for x in gw + 1:
+			draw_line(Vector2(float(x) * CELL, 0), Vector2(float(x) * CELL, h), COL_GRID, 1.0)
+		for y in gh + 1:
+			draw_line(Vector2(0, float(y) * CELL), Vector2(w, float(y) * CELL), COL_GRID, 1.0)
+		var f := get_theme_default_font()
+		var dragging: bool = hud != null and not hud._inv_drag.is_empty()
+		for i in items.size():
+			var it := items[i] as Dictionary
+			var d := HDData.item_dims(it)
+			var col: Color = HDData.RARITY[clampi(int(it.get("rarity", 0)), 0, 6)]["color"]
+			var r := Rect2(float(int(it.get("x", 0))) * CELL, float(int(it.get("y", 0))) * CELL,
+					float(d.x) * CELL, float(d.y) * CELL)
+			# 拖起中的件半透明（挂起感）；同栏其余件不淡化
+			var lifted: bool = dragging and String(hud._inv_drag["zone"]) == zone \
+					and int(hud._inv_drag["idx"]) == i
+			var fade := 0.35 if lifted else 1.0
+			draw_rect(r, Color(col.r * 0.3 + 0.03, col.g * 0.3 + 0.05, col.b * 0.3 + 0.04, 0.92 * fade))
+			draw_rect(r.grow(-1.5), Color(col.r, col.g, col.b, 0.85 * fade), false, 2.0)
+			if f == null:
+				continue
+			draw_string(f, r.position + Vector2(5, 17), HDData.norm_icon(String(it.get("icon", ""))),
+					HORIZONTAL_ALIGNMENT_LEFT, maxf(10.0, r.size.x - 10.0), 13,
+					Color(col.r, col.g, col.b, fade))
+			# 名称：块宽 ≥2 格才画（1×1 只有徽标），右缘省略号
+			if d.x >= 2:
+				var nm := _ellipsis(String(it.get("name", "")), f, 12, r.size.x - 28.0)
+				draw_string(f, r.position + Vector2(26, 17), nm, HORIZONTAL_ALIGNMENT_LEFT,
+						maxf(10.0, r.size.x - 28.0), 12, Color(COL_NAME.r, COL_NAME.g, COL_NAME.b, fade))
+			# 价值：块高 ≥2 格画第二行（1×1 太挤不画，选中详情里有）
+			if d.y >= 2:
+				draw_string(f, r.position + Vector2(5, 34),
+						"₵" + HDHud._fmt(int(float(it.get("value", 0)))),
+						HORIZONTAL_ALIGNMENT_LEFT, maxf(10.0, r.size.x - 10.0), 11,
+						Color(COL_VALUE.r, COL_VALUE.g, COL_VALUE.b, fade))
+		# 当前格选中框（橙）
+		if hud != null and hud._inv_zone == zone:
+			var sc := Vector2(float(hud._inv_cx), float(hud._inv_cy)) * CELL
+			draw_rect(Rect2(sc + Vector2(1, 1), Vector2(CELL - 2, CELL - 2)),
+					Color(1, 0.7, 0.36, 0.95), false, 2.0)
+		# 拖放落点预览：可行绿框 / 冲突红框（同栏挪位先摘自己再验，与 loot 同口径）
+		if dragging and hud._inv_drag_over == zone and _mouse.x >= 0:
+			var dg := hud._inv_drag
+			var dw := int(dg["w"])
+			var dh := int(dg["h"])
+			var cell2 := _cell_of(_mouse)
+			var ax := maxi(0, mini(cell2.x, gw - dw))
+			var ay := maxi(0, mini(cell2.y, gh - dh))
+			var rest: Array = items.duplicate()
+			var di := int(dg["idx"])
+			if String(dg["zone"]) == zone and di >= 0 and di < rest.size():
+				rest.remove_at(di)
+			var ok := HDData.grid_fits_at(gw, gh, rest, ax, ay, dw, dh)
+			var rr := Rect2(float(ax) * CELL, float(ay) * CELL, float(dw) * CELL, float(dh) * CELL)
+			var pc := Color(0.4, 1.0, 0.62, 0.9) if ok else Color(1.0, 0.35, 0.25, 0.9)
+			draw_rect(rr.grow(-1.0), pc, false, 2.0)
+
+	## 名称右缘省略号（draw_string 无自动截断，按字宽量取）
+	func _ellipsis(txt: String, f: Font, fs: int, max_w: float) -> String:
+		if max_w <= 0.0:
+			return ""
+		if float(f.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x) <= max_w:
+			return txt
+		var t := txt
+		while t.length() > 1:
+			t = t.substr(0, t.length() - 1)
+			if float(f.get_string_size(t + "…", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x) <= max_w:
+				return t + "…"
+		return t
+
+
+## 拖放 ghost：跟手的半透明占格块（品质底 + 徽标），全屏覆盖层只画不收鼠标
+class DragGhost extends Control:
+	var hud: HDHud = null
+
+	func _init() -> void:
+		set_anchors_preset(Control.PRESET_FULL_RECT)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func attach(owner: HDHud) -> void:
+		hud = owner
+
+	func _draw() -> void:
+		if hud == null or hud._inv_drag.is_empty():
+			return
+		var d := hud._inv_drag
+		var col: Color = HDData.RARITY[clampi(int(d["rarity"]), 0, 6)]["color"]
+		var sz := Vector2(float(d["w"]), float(d["h"])) * GridBagView.CELL
+		var r := Rect2(hud._inv_drag_pos, sz)
+		draw_rect(r, Color(col.r, col.g, col.b, 0.32))
+		draw_rect(r, Color(col.r, col.g, col.b, 0.9), false, 2.0)
+		var f := get_theme_default_font()
+		if f != null:
+			draw_string(f, r.position + Vector2(6, 18), String(d["icon"]),
+					HORIZONTAL_ALIGNMENT_LEFT, maxf(10.0, sz.x - 12.0), 13, col)
