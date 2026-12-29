@@ -1246,6 +1246,9 @@ func _step_mission(dt: float) -> void:
 		guns.update(dt)          # 使用物资时收枪：不能开火/换弹
 	soldiers.update(dt, true)
 	loot.update(dt, player.pos, Input.is_action_pressed("hd_interact"))
+	var dp := world.door_prompt(player.pos)
+	if dp != "":
+		hud.set_prompt(dp, -1.0)   # 互动门提示（近门时优先于搜刮提示）
 	locks.update(dt, player.pos, Input.is_action_pressed("hd_interact"))   # 锁房门（阶段 B；后接=门边提示优先）
 	thrower.update(dt)   # 投掷物弹道/起爆/特效（阶段 D）
 	targets.update(dt)
@@ -1729,6 +1732,10 @@ func _route_key(code: int) -> void:
 		hud.toast("移动靶：%s（G 切换）"
 				% HDTargets.SWING_MODE_NAMES[targets.swing_mode], Color(0.55, 0.9, 0.75))
 		return
+	# 互动门（2026-12-29）：靠近门时 F 开/关（优先于投掷键后的空闲 F）
+	if mode == Mode.MISSION and code == KEY_F:
+		if world.toggle_door_near(player.pos):
+			return
 	# 对局内：Esc 菜单
 	if code == KEY_ESCAPE:
 		paused = true

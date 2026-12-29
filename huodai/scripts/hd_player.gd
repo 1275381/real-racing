@@ -474,8 +474,14 @@ func _push_out_obstacles() -> void:
 	for ob in _world.obstacles_near(pos.x, pos.z):
 		if ob.get("off", false):
 			continue
-		if ob.has("top") and pos.y > float(ob["top"]) - 1.0:
-			continue
+		if ob.has("top"):
+			if ob.get("solid", false):
+				# solid 攀爬顶（箱堆/平台）：脚到顶面即豁免侧推——跳上箱顶的
+				# 空中穿越窗（feet ≥ top-0.05 到顶）+ 站顶行走（pos.y = top）
+				if pos.y >= float(ob["top"]) - 0.05:
+					continue
+			elif pos.y > float(ob["top"]) - 1.0:
+				continue
 		if ob.has("bot") and pos.y + 1.6 < float(ob["bot"]):
 			continue
 		var ox: float = ob["c"].x if ob.has("c") else float(ob["cx"])

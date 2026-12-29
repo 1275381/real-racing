@@ -318,6 +318,7 @@ func _teardown_map() -> void:
 			kept.append(ob)
 	obstacles = kept
 	container_spots.clear()
+	doors.clear()   # 互动门随图拆除（闭态障碍/门板节点都在地图子树内）
 	patrol_spots.clear()
 	_extract_vis.clear()
 	_lever_handle = null
@@ -403,6 +404,14 @@ func _build_dam_map() -> void:
 	tunnel_pos = HDData.TUNNEL_EXTRACT_POS
 	lever_pos = HDData.LEVER_POS
 	spawn_pos = HDData.SPAWN_POINTS[0]
+	# 攀爬点 + 互动门（2026-12-29 用户「地图增加可跳跃攀爬的地方 + 互动的门」）
+	# ——主撤离广场 / 大坝撤离广场两处攀爬箱堆；主撤离必经检查门（闭态出厂，
+	# 教开门）+ 军营隧道口门（开态，AI 路径不挡）+ 付费撤离大门（闭态）
+	add_climb_stack(133.5, 20.0, 0.0)
+	add_climb_stack(97.0, -90.0, 90.0)
+	add_door(124.0, 24.0, 0.0, false)
+	add_door(-118.0, -38.4, 90.0, true)
+	add_door(-137.0, -90.0, 0.0, false)
 
 
 ## 航天基地（第二图）：整图建造归 hd_space_map.gd（照 hd_dam_zones 先例：
@@ -419,6 +428,12 @@ func _build_space_map() -> void:
 	tunnel_pos = HDData.SPACE_EXTRACT_DORM
 	lever_pos = HDData.SPACE_LEVER_POS
 	spawn_pos = HDData.SPACE_SPAWN_POINTS[0]
+	# 攀爬点 + 互动门（航天基地）：中控楼北门广场箱堆 / 宿舍停车场箱堆；
+	# 中控楼北门检查门（闭态）+ 绝密通道大门（闭态——付费撤离的门面）
+	add_climb_stack(4.5, -93.0, 0.0)
+	add_climb_stack(-113.0, -71.0, 90.0)
+	add_door(0.0, -93.0, 0.0, false)
+	add_door(135.0, 112.0, 0.0, false)
 
 
 ## 按图取表（main/大厅消费；dam 返回值与旧全局表逐项一致——缺省行为零变化）
@@ -609,7 +624,21 @@ func ground_height(x: float, z: float, y_hint := 100.0) -> float:
 		if y_hint < HALL_FLOOR_Y + HALL_H - 0.5:
 			return HALL_FLOOR_Y
 		return 0.0
-	return 0.0
+	# solid 攀爬顶面（2026-12-29 攀爬系统）：采样点脚下 solid 障碍（箱堆/平台）
+	# 顶面在 hint+0.3 步高容差以内的最高者 = 地面——跳上箱顶落地、箱顶行走、
+	# 走边坠落（pos.y > gh 走空中重力支）全链消费。非 solid 障碍不参与
+	# （老道具保留地面可穿行的既有语义）；hint 高于顶面 = 站在其上
+	var g := 0.0
+	for ob in obstacles:
+		if not ob.get("solid", false) or ob.get("off", false):
+			continue
+		if absf(x - float(ob["cx"])) > float(ob["hx"]) \
+				or absf(z - float(ob["cz"])) > float(ob["hz"]):
+			continue
+		var top := float(ob["top"])
+		if top <= y_hint + 0.3 and top > g:
+			g = top
+	return g
 
 
 ## 附近障碍子集（onfoot push_out 每帧调用，线性扫 + 外扩矩形快筛）
@@ -628,6 +657,8 @@ func obstacles_near(x: float, z: float) -> Array:
 func wall_hit(from: Vector3, dir: Vector3, max_d: float) -> float:
 	var best := max_d
 	for ob in obstacles:
+		if ob.get("off", false):
+			continue   # 互动门开态：门板障碍旁路（可穿过/可看见）
 		var d := _ray_aabb(from, dir, ob, best)
 		if d < best:
 			best = d
@@ -938,12 +969,13 @@ func _build_boundary() -> void:
 
 
 func _add_obstacle(cx: float, cz: float, hx: float, hz: float,
-		top := 40.0, bot := 0.0, keep := false) -> void:
+		top := 40.0, bot := 0.0, keep := false, solid := false) -> void:
+	var ob := {"cx": cx, "cz": cz, "hx": hx, "hz": hz, "top": top, "bot": bot}
 	if keep:
-		obstacles.append({"cx": cx, "cz": cz, "hx": hx, "hz": hz,
-				"top": top, "bot": bot, "keep_map": true})
-	else:
-		obstacles.append({"cx": cx, "cz": cz, "hx": hx, "hz": hz, "top": top, "bot": bot})
+		ob["keep_map"] = true
+	if solid:
+		ob["solid"] = true   # 攀爬顶面：ground_height 站立 + 推出 on-top 豁免
+	obstacles.append(ob)
 
 
 ## 摆一个道具条目（摆位表 Dictionary → 实例 + 保守 AABB 登记）
@@ -1730,6 +1762,149 @@ func _hall_box(x: float, y: float, z: float, w: float, h: float, d: float,
 		mi.set_meta("no_batch", true)
 	add_child(mi)
 	mi.set_meta("keep_map", true)
+
+
+# ================= 互动门 + 攀爬点（2026-12-29 用户「地图增加可跳跃攀爬的地方，
+#                              还要有一些可以互动的门」） =================
+
+## 互动门注册表：{pivot, ob, open, x, z}——ob 为门板闭合态障碍（开态 off=true
+## 旁路推挡/弹道），pivot 旋转开合（no_batch 豁免合批）；门按图拆除（无 keep_map）
+var doors: Array = []
+
+
+## 互动门：门框（双柱+横梁）+ 门板（合页在左柱，开态绕铰旋转 -110°）+
+## 闭合态障碍（挡人/挡弹/挡 AI 视线）。start_open = 初始开态（AI 不可开门，
+## 布在巡逻路径上的门一律开态出厂，玩家可 F 关门做掩体）
+func add_door(x: float, z: float, yaw_deg: float, start_open := false) -> void:
+	var yaw := deg_to_rad(yaw_deg)
+	var ax := Vector3(cos(yaw), 0.0, sin(yaw))       # 门轴向（门板横跨方向）
+	var w := 2.0
+	var h := 2.55
+	var door_mat := StandardMaterial3D.new()
+	door_mat.albedo_color = Color(0.42, 0.45, 0.47)
+	door_mat.roughness = 0.55
+	door_mat.metallic = 0.5
+	var frame_mat := StandardMaterial3D.new()
+	frame_mat.albedo_color = Color(0.2, 0.22, 0.24)
+	frame_mat.roughness = 0.6
+	frame_mat.metallic = 0.4
+	# 门框：双柱 + 横梁（视觉件，可进合批）
+	for side in [-1.0, 1.0]:
+		_hall_box(x + ax.x * side * (w * 0.5 + 0.14), 1.4,
+				z + ax.z * side * (w * 0.5 + 0.14), 0.3, 2.8, 0.3, frame_mat)
+	_hall_box(x, h + 0.14, z, w + 0.6, 0.28, 0.3, frame_mat)
+	# 门板：合页铰支（左柱内沿），闭态横跨门洞；开态绕铰 -110°
+	var pivot := Node3D.new()
+	pivot.position = Vector3(x - ax.x * w * 0.5, 0.0, z - ax.z * w * 0.5)
+	pivot.set_meta("no_batch", true)
+	var panel := MeshInstance3D.new()
+	var pm := BoxMesh.new()
+	pm.size = Vector3(w, h, 0.12)
+	pm.material = door_mat
+	panel.mesh = pm
+	panel.position = Vector3(ax.x * w * 0.5, h * 0.5, ax.z * w * 0.5)
+	panel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pivot.add_child(panel)
+	# 门把手 + 琥珀警示条（可读性：一眼认出「这是能动的门」）
+	var handle := MeshInstance3D.new()
+	var hm := BoxMesh.new()
+	hm.size = Vector3(0.26, 0.05, 0.05)
+	hm.material = frame_mat
+	handle.mesh = hm
+	handle.position = Vector3(ax.x * (w - 0.28), 1.15, ax.z * (w - 0.28))
+	pivot.add_child(handle)
+	var stripe := MeshInstance3D.new()
+	var sm := BoxMesh.new()
+	sm.size = Vector3(w - 0.12, 0.09, 0.02)
+	var stripe_mat := StandardMaterial3D.new()
+	stripe_mat.albedo_color = Color(0.5, 0.2, 0.04)
+	stripe_mat.emission_enabled = true
+	stripe_mat.emission = Color(1.0, 0.45, 0.1)
+	stripe_mat.emission_energy_multiplier = 0.7
+	sm.material = stripe_mat
+	stripe.mesh = sm
+	stripe.position = Vector3(ax.x * w * 0.5, h - 0.28, ax.z * w * 0.5)
+	pivot.add_child(stripe)
+	add_child(pivot)
+	if start_open:
+		pivot.rotation.y = deg_to_rad(-110.0)
+	# 闭合态障碍（门板横跨门洞；AABB 按轴对齐近似——门只布 0/90/180°）
+	var hx: float = absf(ax.x) * w * 0.5 + absf(ax.z) * 0.15
+	var hz: float = absf(ax.z) * w * 0.5 + absf(ax.x) * 0.15
+	_add_obstacle(x, z, hx, hz, h, 0.0, false)
+	var ob: Dictionary = obstacles.back()
+	ob["off"] = start_open
+	doors.append({"pivot": pivot, "ob": ob, "open": start_open, "x": x, "z": z})
+
+
+## 最近互动门（水平距离 ≤ r）；无 = -1
+func door_near(pos: Vector3, r := 2.3) -> int:
+	var best := -1
+	var bd := r
+	for i in doors.size():
+		var d: Dictionary = doors[i]
+		var dd := Vector2(pos.x - float(d["x"]), pos.z - float(d["z"])).length()
+		if dd <= bd:
+			bd = dd
+			best = i
+	return best
+
+
+## F 开/关最近的门（r 内有门才动）；有门动了返回 true（main 路由消费）
+func toggle_door_near(pos: Vector3, r := 2.3) -> bool:
+	var i := door_near(pos, r)
+	if i < 0:
+		return false
+	var d: Dictionary = doors[i]
+	d["open"] = not bool(d["open"])
+	(d["ob"] as Dictionary)["off"] = bool(d["open"])
+	(d["pivot"] as Node3D).rotation.y = deg_to_rad(-110.0) if bool(d["open"]) else 0.0
+	return true
+
+
+## 攀爬箱堆（阶梯三档 0.8/1.6/2.4，沿 yaw 方向排布，末档顶为可站立小平台）：
+## 每档独立 solid 障碍——跳上 0.8 档 → 蹲跳/长跳上 1.6 → 上 2.4 平台（跳高
+## 0.92m 逐档够格）；solid 顶面 = ground_height 可站立面（见 ground_height）
+func add_climb_stack(x: float, z: float, yaw_deg := 0.0) -> void:
+	var yaw := deg_to_rad(yaw_deg)
+	var ax := Vector3(cos(yaw), 0.0, sin(yaw))
+	var crate_mat := StandardMaterial3D.new()
+	crate_mat.albedo_color = Color(0.5, 0.38, 0.2)
+	crate_mat.roughness = 0.85
+	var edge_mat := StandardMaterial3D.new()
+	edge_mat.albedo_color = Color(0.5, 0.2, 0.04)
+	edge_mat.emission_enabled = true
+	edge_mat.emission = Color(1.0, 0.45, 0.1)
+	edge_mat.emission_energy_multiplier = 0.55
+	var tiers: Array = [0.8, 1.6, 2.4]
+	for i in tiers.size():
+		var th: float = tiers[i]
+		var cx := x + ax.x * float(i) * 1.15
+		var cz := z + ax.z * float(i) * 1.15
+		var box := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(1.15, th, 1.15)
+		bm.material = crate_mat
+		box.mesh = bm
+		box.position = Vector3(cx, th * 0.5, cz)
+		add_child(box)
+		_add_obstacle(cx, cz, 0.575, 0.575, th, 0.0, false, true)
+		# 顶面琥珀沿条（攀爬点辨识：一眼看出「这里能上」）
+		var edge := MeshInstance3D.new()
+		var em := BoxMesh.new()
+		em.size = Vector3(1.15, 0.05, 1.15)
+		em.material = edge_mat
+		edge.mesh = em
+		edge.position = Vector3(cx, th + 0.02, cz)
+		add_child(edge)
+
+
+## 附近互动门提示文本（main 每帧喂 prompt；无门 = 空串）
+func door_prompt(pos: Vector3, r := 2.3) -> String:
+	var i := door_near(pos, r)
+	if i < 0:
+		return ""
+	return "按 F %s门" % ("关" if bool(doors[i]["open"]) else "开")
 
 
 # ================= 射线 =================

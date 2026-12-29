@@ -2061,6 +2061,54 @@ func _run() -> void:
 		d_run >= 4.5 and d_run > d_walk + 1.5,
 		"步跳 %.1fm / 疾跑跳 %.1fm" % [d_walk, d_run])
 
+	# 10d3. 攀爬 + 互动门（2026-12-29 用户「地图增加可跳跃攀爬的地方，还有
+	#       一些可以互动的门」）：dam 图攀爬箱堆 solid 顶面站立/走边坠落；
+	#       互动门闭态挡弹挡视线、F 开关、提示
+	main._start_mission({"primary": "rifle", "secondary": "pistol", "map": "dam"})
+	await frames(6)
+	check("攀爬堆 ground_height：三档顶面站立语义（hint 越过哪档站哪档）",
+		absf(main.world.ground_height(133.5, 20.0, 2.0) - 0.8) < 0.01
+			and absf(main.world.ground_height(134.65, 20.0, 2.0) - 1.6) < 0.01
+			and absf(main.world.ground_height(135.8, 20.0, 2.6) - 2.4) < 0.01
+			and absf(main.world.ground_height(133.5, 20.0) - 0.8) < 0.01)
+	main.player.enter(Vector3(133.5, 0.8, 20.0))
+	main.player._move_velocity = Vector3.ZERO
+	for f in 12:
+		main.player.update(1.0 / 60.0)
+	check("站上 0.8 箱顶：solid 顶面 = 可站立不坠地",
+		absf(main.player.pos.y - 0.8) < 0.02 and not main.player.airborne,
+		"y=%.2f" % main.player.pos.y)
+	for f in 40:   # 逐帧再注入（地面减速度 24 两帧就吃光注入速度——走不出沿）
+		main.player._move_velocity = Vector3(-3.0, 0.0, 0.0)
+		main.player.update(1.0 / 60.0)
+	check("走出箱边：坠落回地面（空中支接住）",
+		absf(main.player.pos.y) < 0.02 and not main.player.airborne,
+		"y=%.2f" % main.player.pos.y)
+	# 互动门：主撤离检查门（124,24）闭态出厂
+	check("互动门注册：dam 图 3 扇、主撤离检查门闭态出厂",
+		main.world.doors.size() == 3
+			and not bool(main.world.doors[0]["open"]),
+		"n=%d" % main.world.doors.size())
+	var d_eye: Vector3 = Vector3(121.0, 1.55, 24.0)
+	var d_dir: Vector3 = Vector3(1, 0, 0)
+	check("闭门挡弹道（穿门洞射线被门板挡）",
+		main.world.wall_hit(d_eye, d_dir, 10.0) < 6.0,
+		"%.1f" % main.world.wall_hit(d_eye, d_dir, 10.0))
+	check("F 开门（toggle_door_near）", main.world.toggle_door_near(
+		Vector3(122.8, 1.0, 24.0)))
+	check("开门后通（wall_hit 旁路 off 门板）",
+		main.world.wall_hit(d_eye, d_dir, 10.0) >= 9.9)
+	check("门开态提示 = 关门", main.world.door_prompt(
+		Vector3(122.8, 1.0, 24.0)) == "按 F 关门")
+	main.world.toggle_door_near(Vector3(122.8, 1.0, 24.0))   # F 关回去
+	check("关门后复挡", main.world.wall_hit(d_eye, d_dir, 10.0) < 6.0)
+	check("门闭态提示 = 开门", main.world.door_prompt(
+		Vector3(122.8, 1.0, 24.0)) == "按 F 开门")
+	# 回靶场（先解 raid_live：放弃行动 = 视同阵亡会丢装备，污染下游靶场断言）
+	main._raid_live = false
+	main._enter_range()
+	await frames(4)
+
 	# 10e. 视效动画（2026-11-03 用户「机枪弹链真实滑动 / 狙击枪抛壳」）
 	#      a) 弹链棘轮：m3 开火 → 滑动条存在、目标偏移 +1 链距、走满回跳有界
 	if not main.stash.guns_owned.has("m3"):
