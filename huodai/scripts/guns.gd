@@ -632,6 +632,35 @@ static func gun_by_id(id: String) -> Dictionary:
 ## 只在枪械店目录（GUNS，不含大战场配发 BATTLE_GUNS）里精确找 id；
 ## 找不到返回 {}——gun_by_id 有 GUNS[0] 兜底无法区分未知 id，
 ## 购枪路径（HDStash.buy_gun）需要这个防御
+## AI 持枪（2026-12-29 用户「人机也会拿枪，所以打败他时应该也有枪，只不过是
+## 一些很垃圾的。比如说野牛冲锋枪」）：士兵/搜刮者/精英/首领随身携带的垃圾枪——
+## **不进 GUNS 枪册**：商店买不到、出发页装不上、改枪台不收，只由 AI 携带、
+## 击杀后掉落为变卖物（value = 掉落物价值，捡进背包后仓库/交易行变卖）。
+## 数据同构完整枪定义（登记口径、弹容——为将来「捡起来直接用」留好接口）
+const AI_GUNS := [
+	# 野牛冲锋枪：PP-19 Bizon 考证——9×21mm 弹筒供弹（64 发弹筒老枪取 25 平衡）
+	{"id": "bizon", "name": "野牛冲锋枪", "desc": "伤害 9 · 全自动 700发每分 · 25 发弹筒 · 9×21mm · 老旧军用冲锋枪（人机携带·掉落变卖）", "price": 260, "mv": 380,
+		"dmg": 9.0, "cd": 0.0855, "mag": 25, "reload": 2.4, "pellets": 1,
+		"spread": 0.038, "range": 90.0, "ad": 10, "auto": true},
+	# 老式卡宾枪：磨损半自动老枪（精英携带）——7.62×39 民用卡宾
+	{"id": "junk_carbine", "name": "老式卡宾枪", "desc": "伤害 30 · 半自动 · 8 发弹仓 · 7.62×39 · 磨损严重的老枪（人机携带·掉落变卖）", "price": 420, "mv": 620,
+		"dmg": 30.0, "cd": 0.42, "mag": 8, "reload": 2.8, "pellets": 1,
+		"spread": 0.03, "range": 160.0, "ad": 25, "auto": false},
+	# 双管老猎枪：平握双管铰链猎枪（首领携带）——12 号口径两发
+	{"id": "junk_double", "name": "双管老猎枪", "desc": "伤害 8×6 散射 · 双管两发 · 12 号口径 · 铰链老猎枪（人机携带·掉落变卖）", "price": 180, "mv": 300,
+		"dmg": 8.0, "cd": 0.95, "mag": 2, "reload": 2.6, "pellets": 6,
+		"spread": 0.055, "range": 40.0, "ad": 12, "auto": false},
+]
+
+
+## AI 枪按 id 查（查无返回空字典）
+static func ai_gun_by_id(id: String) -> Dictionary:
+	for g in AI_GUNS:
+		if g["id"] == id:
+			return g
+	return {}
+
+
 static func shop_gun_by_id(id: String) -> Dictionary:
 	for g in GUNS:
 		if g["id"] == id:
@@ -651,6 +680,9 @@ const CALIBER := {
 	"mk47": "7.62×39mm",     # 三角洲 MK47（img_01 介绍卡头栏「7.62毫米子弹」
 			# + img_03 满改面板口径——CMMG Mutant 系 7.62×39mm 混血枪）
 	"kc17": "5.45×39mm",     # 三角洲 KC17（features.md：IMFDB「AM-17, 2019 model」
+	"bizon": "9×21mm",       # 野牛冲锋枪（AI 掉落枪）
+	"junk_carbine": "7.62×39mm",   # 老式卡宾枪（AI 掉落枪）
+	"junk_double": "12号口径",     # 双管老猎枪（AI 掉落枪）
 			# 5.45x39mm + orzice 可用子弹列表 BS/BT/PS… + Shacknews「chambered in
 			# 5.45x39mm rounds」）
 }

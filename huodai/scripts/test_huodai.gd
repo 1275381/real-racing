@@ -2864,6 +2864,63 @@ func _run() -> void:
 	main._enter_range()
 	await frames(4)
 
+	# 20c. AI 持枪掉落（2026-12-29 用户「人机也会拿枪，打败他时应该也有枪，
+	#      只不过是些很垃圾的。比如说野牛冲锋枪」）：兵种随身枪掉落为变卖物
+	#      （野牛冲锋枪/老式卡宾枪/双管老猎枪），捡进背包走变卖链
+	check("AI 枪三把在册且不进枪册（商店买不到、出发页装不上）",
+		Guns.ai_gun_by_id("bizon")["name"] == "野牛冲锋枪"
+			and int(Guns.ai_gun_by_id("bizon")["price"]) == 260
+			and Guns.ai_gun_by_id("junk_carbine")["mag"] == 8
+			and Guns.ai_gun_by_id("junk_double")["mag"] == 2
+			and Guns.shop_gun_by_id("bizon").is_empty()
+			and Guns.shop_gun_by_id("junk_carbine").is_empty())
+	check("随身枪映射：守军/搜刮者野牛 · 精英卡宾 · 首领双管",
+		main.soldiers._carry_gun({"tier": "regular"})["id"] == "bizon"
+			and main.soldiers._carry_gun({"tier": "scav"})["id"] == "bizon"
+			and main.soldiers._carry_gun({"tier": "elite"})["id"] == "junk_carbine"
+			and main.soldiers._carry_gun({"tier": "boss"})["id"] == "junk_double")
+	main._start_mission({"primary": "rifle", "secondary": "pistol"})
+	await frames(6)
+	var gn_before: int = main.loot._ground.size()
+	var reg_i2 := -1
+	for i in main.soldiers.soldiers.size():
+		var sr0: Dictionary = main.soldiers.soldiers[i]
+		if not bool(sr0["dead"]) and str(sr0["tier"]) == "regular":
+			reg_i2 = i
+			break
+	if reg_i2 >= 0:
+		main.soldiers.apply_hit(reg_i2, 999.0, false)   # 一发放倒守军
+		await frames(2)
+		var gun_dropped := false
+		for g0 in main.loot._ground:
+			var gitem: Dictionary = g0
+			var it: Dictionary = gitem.get("item", gitem)
+			if str(it.get("name", "")) == "野牛冲锋枪" and int(it.get("value", 0)) == 260:
+				gun_dropped = true
+		check("击倒守军：随身野牛冲锋枪掉落在尸体旁（变卖物 260）",
+			gun_dropped and main.loot._ground.size() > gn_before)
+		var el_i2 := -1
+		for i in main.soldiers.soldiers.size():
+			var se0: Dictionary = main.soldiers.soldiers[i]
+			if not bool(se0["dead"]) and str(se0["tier"]) == "elite":
+				el_i2 = i
+				break
+		if el_i2 >= 0:
+			main.soldiers.apply_hit(el_i2, 999.0, false, 0.0, 99)   # 放倒精英（pen99：4甲对体射不吃伤）
+			await frames(2)
+			var carbine_dropped := false
+			for g1 in main.loot._ground:
+				var gitem1: Dictionary = g1
+				var it1: Dictionary = gitem1.get("item", gitem1)
+				if str(it1.get("name", "")) == "老式卡宾枪":
+					carbine_dropped = true
+			check("击倒精英：老式卡宾枪掉落（变卖物 420）", carbine_dropped)
+	else:
+		check("击倒守军：随身野牛冲锋枪掉落（守军在册）", false, "无守军")
+	main._raid_live = false
+	main._back_to_lobby()
+	await frames(4)
+
 	# 21. 首次礼物只送一次：抹键后首读=满额礼物；改小再读不再回礼
 	main.stash.ammo_inv.erase("vector")
 	check("首次入账送满额礼物", main.stash.ammo_of("vector") == 125)
@@ -6985,7 +7042,7 @@ func _run() -> void:
 	check("首领盒开出 5 件紫档及以上变卖物", boss_min_ok,
 		"n=%d" % main.loot.backpack.size())
 	# 2026-10-29 首领额外必掉五级甲（护甲机制高级甲来源）：掉落数 +1
-	var drop_ok: bool = main.loot.ground_count() == g_n0 + 2
+	var drop_ok: bool = main.loot.ground_count() == g_n0 + 3   # +随身双管老猎枪（2026-12-29 AI 持枪掉落）
 	if drop_ok:
 		drop_ok = int(main.loot._ground[main.loot._ground.size() - 2]["item"]["rarity"]) >= HDData.BOSS_DROP_MIN
 	check("首领阵亡掉落金色及以上", drop_ok, "ground=%d" % main.loot.ground_count())

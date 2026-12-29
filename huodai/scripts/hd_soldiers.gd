@@ -395,8 +395,22 @@ func _dir_guess(s: Dictionary, threat: Vector3, hear_r: float) -> Vector3:
 			s["pos"].z + dir.y * along + side.y)
 
 
+## 随身枪（2026-12-29 用户「人机也会拿枪，打败他时应该也有枪，只不过是些
+## 很垃圾的。比如说野牛冲锋枪」）：兵种 → Guns.AI_GUNS 垃圾枪——守军/搜刮者
+## 野牛冲锋枪、精英老式卡宾枪、首领双管老猎枪；击杀掉落为变卖物
+func _carry_gun(s: Dictionary) -> Dictionary:
+	var tier := str(s.get("tier", "regular"))
+	var gid := "bizon"
+	if tier == "elite":
+		gid = "junk_carbine"
+	elif tier == "boss":
+		gid = "junk_double"
+	return Guns.ai_gun_by_id(gid)
+
+
 ## 阵亡结算（玩家击杀 by_player=true 才发 killed 播报）：搜刮者掉落身上全部
-## 战利品、首领掉一件金色及以上（dropped → main 摆到尸体旁地上）
+## 战利品、首领掉一件金色及以上（dropped → main 摆到尸体旁地上）；
+## 2026-12-29 起所有兵种随身枪一并掉落（垃圾枪变卖物，value = AI_GUNS.price）
 func _die(i: int, by_player: bool) -> void:
 	var s: Dictionary = soldiers[i]
 	s["dead"] = true
@@ -406,6 +420,10 @@ func _die(i: int, by_player: bool) -> void:
 	s["death_t"] = 0.0
 	_write_pose(i)
 	var drops: Array = []
+	var cg := _carry_gun(s)
+	if not cg.is_empty():
+		drops.append({"name": str(cg["name"]), "icon": "", "rarity": 1,
+				"value": int(cg["price"])})   # 随身垃圾枪一并掉落
 	if str(s["faction"]) == "scav":
 		drops = (s["loot"] as Array).duplicate()
 		(s["loot"] as Array).clear()
