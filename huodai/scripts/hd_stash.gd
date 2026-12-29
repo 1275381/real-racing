@@ -491,6 +491,9 @@ func check_in() -> int:
 
 ## 当前弹种（缺省标准弹）
 func ammo_kind_of(gid: String) -> String:
+	var inh := Guns.inherent_kind(gid)
+	if inh != "lv1":
+		return inh   # inherent 弹种枪（awm 只有七级蛋）：存档脏值 lv1-6 也不旁路
 	return str(ammo_kind.get(gid, "lv1"))
 
 
@@ -498,19 +501,24 @@ func ammo_kind_of(gid: String) -> String:
 ## 返回 [ok, 新弹种 id]；lv1 恒可切回
 func cycle_ammo_kind(gid: String) -> Array:
 	var order: Array = []
+	var inh := Guns.inherent_kind(gid)
 	for ad in Guns.AMMO:
 		# 专属弹（only 字段）只出现在指定枪的循环里（双头弹=ASH-12）
 		var only := str(ad.get("only", ""))
 		if only != "" and only != gid:
 			continue
+		# inherent 弹种枪（awm 只有七级蛋，2026-12-29 用户定案）：循环里只出
+		# 专属弹——lv1-6 通用弹不进 awm 的循环（不可换装）
+		if inh != "lv1" and str(ad["id"]) != inh:
+			continue
 		order.append(str(ad["id"]))
 	var cur_i := order.find(ammo_kind_of(gid))
 	var nxt: String = order[(cur_i + 1) % order.size()]
-	if nxt == "lv1":
-		ammo_kind[gid] = "lv1"
+	if nxt == inh or order.size() == 1:
+		ammo_kind[gid] = inh
 		save()
-		return [true, "lv1"]
-	var owned: Array = ammo_kinds_owned.get(gid, ["lv1"])
+		return [true, inh]   # inherent 枪循环空转（只有一档弹）
+	var owned: Array = ammo_kinds_owned.get(gid, [inh])
 	if owned.has(nxt):
 		ammo_kind[gid] = nxt
 		save()

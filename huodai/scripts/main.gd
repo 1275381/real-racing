@@ -973,13 +973,16 @@ func _pad_fit_rows(gid: String) -> Array:
 				"desc": "红点/全息抬高 · ADS 自动对位"}]})
 	var a_fit: String = _eff_ammo(gid)
 	var aitems: Array = []
+	var inh := Guns.inherent_kind(gid)
 	for ad in Guns.AMMO:
 		var only := str(ad.get("only", ""))
 		if only != "" and only != gid:
 			continue
-		var kinds: Array = stash.ammo_kinds_owned.get(gid, ["lv1"])
+		if inh != "lv1" and str(ad["id"]) != inh:
+			continue   # inherent 弹种枪（awm 只有七级蛋）：面板只出专属弹
+		var kinds: Array = stash.ammo_kinds_owned.get(gid, [inh])
 		aitems.append({"id": str(ad["id"]), "name": str(ad["name"]),
-			"owned": str(ad["id"]) == "lv1" or kinds.has(str(ad["id"])),
+			"owned": str(ad["id"]) == inh or kinds.has(str(ad["id"])),
 			"on": a_fit == str(ad["id"]), "desc": str(ad.get("desc", ""))})
 	rows.append({"key": "ammo", "label": "弹种", "items": aitems})
 	return rows

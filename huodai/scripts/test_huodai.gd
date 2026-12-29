@@ -517,8 +517,10 @@ func _run() -> void:
 	rr = main.stash.cycle_ammo_kind("rifle")   # → 二级弹（已购不再扣款）
 	check("已购弹种换装零扣款", bool(rr[0]) and str(rr[1]) == "lv2"
 			and main.stash.cash == ck1)
-	check("弹种六级表落位（pen 1~6 · 六级 2.0×）", Guns.AMMO.size() == 7
+	check("弹种表落位（pen 1~6 · 六级 2.0× · AWM 专属七级）", Guns.AMMO.size() == 8
 			and int(Guns.AMMO[0]["pen"]) == 1 and int(Guns.AMMO[5]["pen"]) == 6
+			and int(Guns.AMMO[7]["pen"]) == 7
+			and str(Guns.AMMO[7].get("only", "")) == "awm"
 			and is_equal_approx(float(Guns.ammo_by_id("lv6")["dmg_mul"]), 2.0)
 			and int(Guns.ammo_by_id("lv6")["pen"]) == 6)
 	# 2e-b. 交易行①区滚轮（2026-11-03 用户报告「滚轮滑不下去买不到下面的
@@ -2821,6 +2823,46 @@ func _run() -> void:
 	var fs_ammo0: int = main.stash.ammo_of("fs12")
 	check("FS-12 子弹买得动（15/发 ×30 = ₵450）", main.stash.buy_ammo("fs12", 30)
 		and main.stash.ammo_of("fs12") == fs_ammo0 + 30)
+
+	# 20b. AWM 七级马格农弹（2026-12-29 用户「awm 的子弹只有七级蛋，无论什么
+	#      都是一枪的」）：inherent 弹种（出厂即 lv7、循环只此一档、存档脏值
+	#      不旁路）+ pen 7 无视护甲等级全程足额——满耐久 6 级甲也一枪放倒
+	main.guns.cur_id = "awm"
+	check("AWM 出厂即七级弹（inherent 缺省 + 表在位）",
+		main.stash.ammo_kind_of("awm") == "lv7"
+			and int(Guns.ammo_by_id("lv7")["pen"]) == 7
+			and Guns.inherent_kind("awm") == "lv7")
+	check("AWM 弹种循环只有七级（N 键空转不换装）",
+		main.stash.cycle_ammo_kind("awm")[1] == "lv7"
+			and main.stash.ammo_kind_of("awm") == "lv7")
+	check("pen7 对满耐久 6 级甲：入肉系数 1.0 全额（六级弹只有 0.75）",
+		absf(HDData.pen_coef(7, 6) - 1.0) < 0.001)
+	main._start_mission({"primary": "awm", "secondary": "pistol"})
+	await frames(6)
+	var awm_el := -1
+	for i in main.soldiers.soldiers.size():
+		var se0: Dictionary = main.soldiers.soldiers[i]
+		if not bool(se0["dead"]) and str(se0["tier"]) == "elite":
+			awm_el = i
+			break
+	if awm_el >= 0:
+		var se: Dictionary = main.soldiers.soldiers[awm_el]
+		se["pos"] = main.player.pos + Vector3(sin(main.player.yaw), 0,
+				cos(main.player.yaw)) * 8.0
+		se["dead"] = false
+		se["hp"] = 100.0
+		se["armor"] = 60.0
+		main.soldiers.frozen = true
+		main._on_hit_enemy("soldier", awm_el,
+				se["pos"] + Vector3(0, 1.05, 0), 100.0, false)
+		check("AWM 一枪：精英（4甲满耐久 100 血）单发击倒",
+			bool(se["dead"]), "hp=%.1f armor=%.1f" % [float(se["hp"]), float(se["armor"])])
+	else:
+		check("AWM 一枪：精英在册", false, "无精英")
+	main._raid_live = false   # 解散实战（放弃=阵亡丢装备污染下游）
+	main.guns.cur_id = "rifle"
+	main._enter_range()
+	await frames(4)
 
 	# 21. 首次礼物只送一次：抹键后首读=满额礼物；改小再读不再回礼
 	main.stash.ammo_inv.erase("vector")

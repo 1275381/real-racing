@@ -430,7 +430,7 @@ const GUNS := [
 	# 狙击类第二把与 M700 并列）：.338 Lapua Magnum（初速 750 m/s 面板口径）、
 	# 栓动单发 50 发每分（cd 1.2 = 60/1.2 精确换算）、5 发盒式弹匣、
 	# 大倍率密位镜+两脚架+拇指孔骨架托（features 特征1/2/5/6/8）
-	{"id": "awm", "name": "AWM 狙击步枪", "desc": "伤害 100 · 单发栓动 · 5 发弹匣 · 50发每分 · .338 Lapua Magnum · 大倍率密位镜+两脚架", "price": 4600, "mv": 750,
+	{"id": "awm", "name": "AWM 狙击步枪", "desc": "伤害 100 · 单发栓动 · 5 发弹匣 · 50发每分 · .338 Lapua Magnum 七级弹（无视护甲等级） · 大倍率密位镜+两脚架", "price": 4600, "mv": 750,
 		"dmg": 100.0, "cd": 1.2, "mag": 5, "reload": 2.6, "pellets": 1,
 		"spread": 0.0, "range": 400.0, "ad": 72, "auto": false,
 		"builtin_scope": {"id": "builtin_awm", "name": "原厂 8× 密位镜", "zoom": 8.0,
@@ -683,6 +683,13 @@ const AMMO := [
 	{"id": "duplex", "name": "双头弹", "desc": "双弹头各 62% 伤害 · 无视护甲直伤 · ASH-12 专属",
 		"price": 3000, "dmg_mul": 0.62, "pen": 99, "pellets": 2,
 		"only": "ash12", "color": Color(1.0, 0.55, 0.75)},
+	# 七级马格农弹（2026-12-29 用户「awm 的子弹只有七级蛋，也就是无论什么都是一枪的」）：
+	# AWM 专属 inherent 弹种（only 绑枪 + inherent_kind 出厂缺省）——pen 7 高于
+	# 全护甲最高 6 级 → pen_coef(7, alv≤6) 恒 1.0 = 无视护甲等级全程足额
+	# （对甲同时削 72 耐久）；弹种循环/购弹种对 awm 只出这一档（不可换 lv1-6）
+	{"id": "lv7", "name": "七级马格农弹", "desc": "穿透 7 级 · 无视护甲等级全程足额 · AWM 专属",
+		"price": 0, "dmg_mul": 1.0, "pen": 7, "only": "awm",
+		"color": Color(1.0, 0.85, 0.3)},
 ]
 
 
@@ -691,6 +698,13 @@ static func ammo_by_id(id: String) -> Dictionary:
 		if a["id"] == id:
 			return a
 	return AMMO[0]
+
+
+## 枪的 inherent 弹种（出厂默认弹；awm 只有七级马格农弹——2026-12-29 用户
+## 定案「无论什么都是一枪」：弹种循环/购弹种/弹种面板对 awm 只出这一档，
+## 存档脏值也不旁路——见 HDStash.ammo_kind_of）
+static func inherent_kind(gid: String) -> String:
+	return "lv7" if gid == "awm" else "lv1"
 
 
 # 瞄具：安装到枪上（每枪一槽，一个瞄具同一时间只装在一把枪上），未装 = 机瞄。
