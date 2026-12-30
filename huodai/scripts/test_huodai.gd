@@ -5678,6 +5678,55 @@ func _run() -> void:
 	hud_t.hide_inventory()
 	check("关面板（hide_inventory）清拖放态",
 		hud_t._inv_drag.is_empty() and not hud_t.inv_visible)
+	# 拖动跟手三锁（2026-12-30 用户实测「拖动时捡起的物品会卡住」）：旧实现 ghost
+	# 位置/_inv_drag_over 只在悬停网格栏内的 motion 事件里更新——面板缝隙/标题/
+	# 按钮上事件不进 GridBagView，ghost 卡死在最后一格；松手落在按钮上没人终结
+	# 拖放。修法=DragGhost._process 帧步跟手 + _input 全局松手路由（_inv_release_at）
+	hud_t.show_inventory(bag_f, rig_f, sec_f, 2, Vector2i(5, 4), Vector2i(4, 2))
+	await frames(2)   # 等容器排版出全局 Rect（headless 布局懒算）
+	var ghost_u = hud_t._inv_ghost
+	hud_t._inv_begin_drag("bag", 0, Vector2(300, 200))
+	ghost_u._process(0.016)   # 直调帧步：ghost 必须每帧重取全局鼠标（不再只吃栏内 motion）
+	var mouse_u: Vector2 = (ghost_u as Control).get_global_mouse_position()
+	check("拖动跟手：ghost 帧步重取全局鼠标（栏外也跟，不卡在抓取点）",
+		hud_t._inv_drag_pos.is_equal_approx(mouse_u - hud_t._inv_drag_off),
+		"pos=%s mouse=%s off=%s" % [hud_t._inv_drag_pos, mouse_u, hud_t._inv_drag_off])
+	var vb_u = hud_t._inv_views["bag"]
+	var vr_u: Rect2 = (vb_u as Control).get_global_rect()
+	check("over 栏命中（bag 全局 Rect 中心 → bag）",
+		hud_t._inv_over_zone_at(vr_u.get_center()) == "bag",
+		"zone=%s rect=%s" % [hud_t._inv_over_zone_at(vr_u.get_center()), vr_u])
+	check("over 栏外清空（屏外一点 → \"\"）",
+		hud_t._inv_over_zone_at(Vector2(-5000, -5000)) == "",
+		hud_t._inv_over_zone_at(Vector2(-5000, -5000)))
+	ghost_u._process(0.016)   # headless 鼠标停在栏外 → over 必须被帧步清空
+	check("ghost 帧步维护 over（over == 指针所在栏，出栏清空预览不残留）",
+		hud_t._inv_drag_over == hud_t._inv_over_zone_at(mouse_u),
+		"over=%s" % hud_t._inv_drag_over)
+	# 全局松手路由：栏外取消（原地放回 · 不发信号 · 不 toast）
+	var t_rel: int = hud_t._toasts.size()
+	hud_t._inv_release_at(Vector2(-5000, -5000))
+	check("全局松手路由：栏外松手取消（清态 · 不发信号）",
+		hud_t._inv_drag.is_empty() and place_hits.size() == 2
+			and hud_t._toasts.size() == t_rel, "drag=%s" % str(hud_t._inv_drag))
+	# 全局松手路由：栏上放置（bag Rect 中心 = 指针格锚，期望值由 Rect 自算防排版漂移）
+	hud_t._inv_begin_drag("bag", 0, Vector2(300, 200))
+	var cl_u: Vector2 = (vb_u as Control).get_global_transform().affine_inverse() \
+			* vr_u.get_center()
+	var ea_u: int = maxi(0, mini(int(cl_u.x / 44.0), 5 - 2))
+	var eb_u: int = maxi(0, mini(int(cl_u.y / 44.0), 4 - 2))
+	hud_t._inv_release_at(vr_u.get_center())
+	check("全局松手路由：栏上松手按指针格放置（bag#0→bag(%d,%d)）" % [ea_u, eb_u],
+		place_hits.size() == 3 and str(place_hits[2]) == "bag#0→bag(%d,%d)" % [ea_u, eb_u],
+		str(place_hits))
+	# DragGhost._input 全局松手兜底（headless 鼠标在栏外 → 取消）
+	hud_t._inv_begin_drag("bag", 0, Vector2(300, 200))
+	var rel_u := InputEventMouseButton.new()
+	rel_u.button_index = MOUSE_BUTTON_LEFT
+	rel_u.pressed = false
+	ghost_u._input(rel_u)
+	check("DragGhost._input 全局松手（栏外）取消拖放", hud_t._inv_drag.is_empty())
+	hud_t._inv_cancel_drag()
 	# X/Z/U：选中件上发对应 zone 串信号；U 对 sec 拒用；空格全 no-op
 	hud_t.show_inventory(bag_f, rig_f, sec_f, 2, Vector2i(5, 4), Vector2i(4, 2))
 	hud_t._inv_select("bag", 1, 1)
@@ -5716,7 +5765,7 @@ func _run() -> void:
 	hud_t._inv_begin_drag("bag", 0, Vector2.ZERO)
 	hud_t._inv_end_drag(view_bag, Vector2(0.5 * cell, 1.5 * cell))
 	check("拖放同栏挪位成功（摘自己后预检过 → 发 bag#0→bag(0,1)）",
-		place_hits.size() == 3 and str(place_hits[2]) == "bag#0→bag(0,1)",
+		place_hits.size() == 4 and str(place_hits[3]) == "bag#0→bag(0,1)",
 		str(place_hits))
 	hud_t.inv_place_item.disconnect(place_cb)
 	hud_t.inv_drop.disconnect(drop_cb)

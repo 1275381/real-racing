@@ -1968,6 +1968,31 @@ func _inv_cancel_drag() -> void:
 	_inv_redraw_all()
 
 
+## 指针所在的拖放目标栏（"" = 三栏之外）。ghost 帧步维护 _inv_drag_over 用
+## （2026-12-30 修「捡起的物品卡住」：旧实现跟手/预览只活在网格栏内 motion 上）
+func _inv_over_zone_at(mp: Vector2) -> String:
+	for z in INV_ZONES:
+		var v := _inv_views.get(z) as GridBagView
+		if v != null and v.get_global_rect().has_point(mp):
+			return z
+	return ""
+
+
+## 全局松手路由（DragGhost._input 每次左键松开都调）：栏上 = 放置（_inv_end_drag
+## 口径不变），栏外 = 取消原地放回。修「松手落在按钮/暗幕上没人接，物品一直拖起」
+func _inv_release_at(mp: Vector2) -> void:
+	if _inv_drag.is_empty():
+		return
+	var z := _inv_over_zone_at(mp)
+	if z != "":
+		var v := _inv_views[z] as GridBagView
+		# Control 无 Node2D.to_local——用 get_global_transform 逆变换（与 _gui_input
+		# 的正向 get_global_transform() * mb.position 精确互逆）
+		_inv_end_drag(v, v.get_global_transform().affine_inverse() * mp)
+	else:
+		_inv_cancel_drag()
+
+
 func _inv_redraw_all() -> void:
 	for z in _inv_views:
 		(_inv_views[z] as GridBagView).queue_redraw()
@@ -2408,11 +2433,8 @@ class GridBagView extends Control:
 	func _gui_input(event: InputEvent) -> void:
 		if event is InputEventMouseMotion:
 			_mouse = event.position
-			if hud != null and not hud._inv_drag.is_empty():
-				hud._inv_drag_pos = get_global_transform() * event.position - hud._inv_drag_off
-				if hud._inv_drag_over != zone:
-					hud._inv_drag_over = zone
-					hud._inv_redraw_all()
+			# ghost 位置/_inv_drag_over 由 DragGhost._process 帧步统一维护（此处
+			# 只收本栏 motion——栏外事件不进视图，挂在这里就是「物品卡住」根因）
 			queue_redraw()
 		elif event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton
@@ -2514,6 +2536,29 @@ class DragGhost extends Control:
 
 	func attach(owner: HDHud) -> void:
 		hud = owner
+
+	## 拖放全程跟手：每帧取全局鼠标。不再依赖悬停网格栏内的 motion 事件
+	## （面板缝隙/标题/按钮上事件不进 GridBagView，旧实现 ghost 卡死在最后一格）
+	func _process(_dt: float) -> void:
+		if hud == null or hud._inv_drag.is_empty():
+			return
+		var mp := get_global_mouse_position()
+		hud._inv_drag_pos = mp - hud._inv_drag_off
+		var z := hud._inv_over_zone_at(mp)
+		if hud._inv_drag_over != z:
+			hud._inv_drag_over = z   # 出栏清空 = 预览不再残留
+			hud._inv_redraw_all()
+		else:
+			queue_redraw()
+
+	## 全局松手兜底：_input 先于 GUI 路由，任何位置松开都终结拖放（栏上放置 /
+	## 栏外原地放回）。之后 GUI 再看到的 _inv_drag 已空——视图/暗幕分支自然 no-op
+	func _input(event: InputEvent) -> void:
+		if hud == null or hud._inv_drag.is_empty():
+			return
+		if event is InputEventMouseButton and not (event as InputEventMouseButton).pressed \
+				and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			hud._inv_release_at(get_global_mouse_position())
 
 	func _draw() -> void:
 		if hud == null or hud._inv_drag.is_empty():
