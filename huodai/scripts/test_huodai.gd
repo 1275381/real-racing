@@ -208,6 +208,39 @@ func _run() -> void:
 		and int(main.stash.stats.get("contracts", 0)) == 3)
 	check("已领再结算不重复发", main.stash.settle_contracts(99999).is_empty()
 		and main.stash.cash == cash_c + 3200)
+	# 制式券（2026-12-31 三角洲制式装备券：合同结算按难度发券——easy→新兵 /
+	# med→标准 / hard→精锐 / 击杀首领→特种）。上面的结算三张 =
+	# kill5(easy)+zdam(med)+value3k(easy) → 新兵×2 + 标准×1
+	check("合同发券映射（结算三张 → 新兵×2+标准×1）",
+		main.stash.voucher_count("recruit") == 2
+			and main.stash.voucher_count("standard") == 1
+			and main.stash.voucher_count("elite") == 0
+			and main.stash.voucher_count("special") == 0,
+		"r%d s%d e%d sp%d" % [main.stash.voucher_count("recruit"),
+			main.stash.voucher_count("standard"), main.stash.voucher_count("elite"),
+			main.stash.voucher_count("special")])
+	main.stash.contracts = [{"id": "boss1", "prog": 0, "done": true, "paid": false}]
+	var pv_ct: Array = main.stash.settle_contracts(0)
+	check("斩首行动 → 特种券（boss 合同=特种唯一来源）",
+		pv_ct.size() == 1 and str(pv_ct[0].get("voucher", "")) == "special"
+			and main.stash.voucher_count("special") == 1, str(pv_ct))
+	main.stash.contracts = [{"id": "safe4", "prog": 0, "done": true, "paid": false}]
+	var pv2_ct: Array = main.stash.settle_contracts(0)
+	check("hard 合同 → 精锐券", pv2_ct.size() == 1
+		and str(pv2_ct[0].get("voucher", "")) == "elite"
+			and main.stash.voucher_count("elite") == 1, str(pv2_ct))
+	# 券持久化往返：新实例读档 → 券数与套选择保留
+	var stash_k := HDStash.new()
+	check("制式券持久化往返", stash_k.voucher_count("recruit") == 2
+		and stash_k.voucher_count("special") == 1
+		and stash_k.voucher_count("elite") == 1)
+	# 恢复三张已领合同态（下方既有「合同持久化往返」断言读它——发券测试用过它）
+	main.stash.contracts = [
+		{"id": "kill5", "prog": 5, "done": true, "paid": true},
+		{"id": "zdam", "prog": 4, "done": true, "paid": true},
+		{"id": "value3k", "prog": 3, "done": true, "paid": true},
+	]
+	main.stash.save()
 	# value 低值撤离不达标：新一张 value3k 带 ₵1000 撤离 → 不完成不发
 	var cash_v: int = main.stash.cash
 	main.stash.contracts = [{"id": "value3k", "prog": 0, "done": false, "paid": false}]
@@ -5507,6 +5540,67 @@ func _run() -> void:
 	main._raid_live = false
 	main._enter_range()
 	await frames(4)
+
+	# ===== 制式套端到端（2026-12-31 三角洲制式装备券：出发花券换预组装备上场）=====
+	# 精锐套 = KC17 + lv3 弹满备弹 + 4 级甲 + 医疗/止痛注入；自有配装/弹种/甲档/库存留守
+	main.stash.vouchers = {"recruit": 0, "standard": 0, "elite": 2, "special": 0}
+	var kit_cash: int = main.stash.cash
+	var kit_armor_lv: int = main.stash.armor_buy_lv
+	main._start_mission({"primary": "rifle", "secondary": "pistol",
+		"kit": "elite", "insured": true})
+	await frames(4)
+	check("制式套：花一张精锐券（2→1）+ 套内枪 KC17 上场 + 副槽空",
+		main.stash.voucher_count("elite") == 1 and main._kit_id == "elite"
+			and main.guns.cur_id == "kc17"
+			and str(main._raid_loadout.get("secondary", "x")) == "",
+		"cur=%s sec=%s" % [main.guns.cur_id, str(main._raid_loadout.get("secondary", "?"))])
+	check("套内满额备弹（不读库存）+ 套内弹种 lv3（自有弹种档不动）",
+		main.guns.reserve == int(HDData.RESERVE.get("kc17", 0))
+			and main._eff_ammo("kc17") == "lv3"
+			and main.stash.ammo_kind_of("kc17") != "lv3",
+		"res=%d kind=%s stash=%s" % [main.guns.reserve, main._eff_ammo("kc17"),
+			main.stash.ammo_kind_of("kc17")])
+	check("套内甲上场（4 级）· 自有甲档留守 · 保险强制关现金零扣",
+		main.player.armor_lv == 4 and main.stash.armor_buy_lv == kit_armor_lv
+			and main.stash.cash == kit_cash and not main._raid_insured,
+		"armor=%d buy=%d cash=%d" % [main.player.armor_lv, main.stash.armor_buy_lv,
+			main.stash.cash])
+	var kit_meds := 0
+	for it_k in main.loot.backpack + main.loot.rig:
+		if str((it_k as Dictionary).get("uid", "")).begins_with("kit_"):
+			kit_meds += 1
+	check("套内医疗注入（医疗包+止痛药 = 2 件 kit_ 前缀）", kit_meds == 2,
+		"meds=%d" % kit_meds)
+	# 局后 → 靶场：套内弹种/备弹不泄漏（mode 门——局后残留 _kit_id 不污染试枪）
+	main._raid_live = false
+	main._enter_range()
+	await frames(2)
+	check("局后套内配置不泄漏（靶场弹种读库存档）",
+		main._eff_ammo("kc17") == main.stash.ammo_kind_of("kc17"))
+	# 自备局回归：备弹读库存（极致备弹经济）· 甲读购买档 · 不耗券
+	main._start_mission({"primary": "rifle", "secondary": "pistol"})
+	await frames(4)
+	check("自备局：无套 · 备弹读库存 · 甲读购买档",
+		main._kit_id == "" and main.guns.reserve == main.stash.ammo_of("rifle")
+			and main.player.armor_lv == main.stash.armor_buy_lv,
+		"kit=%s res=%d armor=%d" % [main._kit_id, main.guns.reserve,
+			main.player.armor_lv])
+	main._raid_live = false
+	main._enter_range()
+	await frames(2)
+	# 大厅循环选择（跳零券档）+ 券耗尽读侧净化 + payload 带套
+	main.stash.vouchers = {"recruit": 0, "standard": 1, "elite": 0, "special": 0}
+	main.stash.kit_sel = ""
+	main.lobby._cycle_kit()
+	check("制式套循环跳零券档（自备→标准）", main.stash.kit_sel == "standard",
+		main.stash.kit_sel)
+	main.lobby._cycle_kit()
+	check("循环越零券档回自备", main.stash.kit_sel == "", main.stash.kit_sel)
+	main.stash.kit_sel = "elite"
+	check("券耗尽读侧净化（出发回落自备）", main.lobby._kit_key() == "")
+	check("出发 payload 带套（kit 字段）",
+		str(main.lobby._deploy_payload("rifle", "pistol", false).get("kit", "?")) == "")
+	main.stash.kit_sel = ""
 
 	# 10e. 视效动画
 	# ===== Tab 三栏背包面板 + 交易行⑧区（2026-12-29 网格化·界面/商店层）=====

@@ -60,6 +60,11 @@ var keycards: Dictionary = {}
 ## 医疗物资库存（2026-12-20 用户「为什么不能在交易行买血包/止痛」）：
 ## kind → 件数；开局自动注入背包（带入即风险——钥匙卡同通道）
 var consumables: Dictionary = {}
+## 制式券库存（2026-12-31 用户「制式套从合同中获取」照三角洲制式装备券）：
+## kit id → 张数；合同结算按难度发放，出发花一张换一套预组装备
+var vouchers: Dictionary = {"recruit": 0, "standard": 0, "elite": 0, "special": 0}
+## 出发页制式套选择（"" = 自备；选择持久，券耗尽时出发自动回落自备）
+var kit_sel: String = ""
 ## 镜体增高架（2026-10-28）：gun_id → true（每枪开关；₵1200 一次买断通用），
 ## 装上后该枪红点/全息抬高 RISER_H（hd_guns._scope_visual riser 参数）
 var riser_fit: Dictionary = {}
@@ -117,6 +122,8 @@ func _serialize() -> Dictionary:
 		"throwables": throwables,
 		"keycards": keycards,
 		"consumables": consumables,
+		"vouchers": vouchers,
+		"kit_sel": kit_sel,
 		"riser_fit": riser_fit,
 		"armor_buy_lv": armor_buy_lv,
 		"risers_owned": risers_owned,
@@ -415,6 +422,8 @@ func _load() -> void:
 	throwables = {"frag": 0, "smoke": 0, "flash": 0}
 	keycards = {}
 	consumables = {}
+	vouchers = {"recruit": 0, "standard": 0, "elite": 0, "special": 0}
+	kit_sel = ""
 	riser_fit = {}
 	armor_buy_lv = 0
 	risers_owned = false
@@ -435,6 +444,15 @@ func _load() -> void:
 	for ck in raw_cs.keys():
 		if HDData.CONSUMABLE_BUY.has(str(ck)):
 			consumables[str(ck)] = clampi(_to_i(raw_cs[ck]), 0, HDData.CONSUMABLE_STOCK_MAX)
+	# 制式券库存（2026-12-31；老档无字段 = 全 0；档外 kind 丢弃）
+	var raw_vk := _to_dict(d.get("vouchers", null))
+	for vk in raw_vk.keys():
+		if (vouchers as Dictionary).has(str(vk)):
+			vouchers[str(vk)] = maxi(0, _to_i(raw_vk[vk]))
+	kit_sel = ""
+	var ks_req := str(d.get("kit_sel", ""))
+	if not HDData.kit_by_id(ks_req).is_empty():
+		kit_sel = ks_req
 	# 镜体增高架（老档无字段 = 全空；真值归一化）
 	riser_fit = {}
 	# 开局护甲档 / 增高架买断态：旧版这里只清零不回读——每次重开游戏都把花钱买的
@@ -487,6 +505,8 @@ func _apply_defaults() -> void:
 	throwables = {"frag": 0, "smoke": 0, "flash": 0}
 	keycards = {}
 	consumables = {}
+	vouchers = {"recruit": 0, "standard": 0, "elite": 0, "special": 0}
+	kit_sel = ""
 	riser_fit = {}
 	armor_buy_lv = 0
 	risers_owned = false
@@ -747,7 +767,9 @@ func contract_add(kind: String, zone: String, n: int) -> Array:
 
 
 ## 撤离结算：value 类按本局带出价值一次性判定，随后所有 done 未领的一并发奖金。
-## 返回发放明细 [{title, reward}]（main 播报 + 结算行）；无发放返回空数组。
+## 返回发放明细 [{title, reward, voucher}]（main 播报 + 结算行）；无发放返回空数组。
+## 制式券（2026-12-31）：每张刚领奖的合同按难度发一张——easy→新兵 / med→标准 /
+## hard→精锐；击杀首领合同→特种（特种券唯一来源）
 func settle_contracts(extract_value: int) -> Array:
 	daily_contracts()
 	var dirty := false
@@ -766,7 +788,10 @@ func settle_contracts(extract_value: int) -> Array:
 			var reward: int = _to_i(defc["reward"])
 			cash += reward
 			ct["paid"] = true
-			paid.append({"title": str(defc["title"]), "reward": reward})
+			var vk := _voucher_kind_of(str(defc["type"]), str(defc.get("diff", "med")))
+			vouchers[vk] = voucher_count(vk) + 1
+			paid.append({"title": str(defc["title"]), "reward": reward,
+				"voucher": vk, "voucher_name": str(HDData.kit_by_id(vk).get("name", vk))})
 			dirty = true
 	if not paid.is_empty():
 		stats["contracts"] = maxi(0, _to_i(stats.get("contracts", 0))) + paid.size()
@@ -775,6 +800,32 @@ func settle_contracts(extract_value: int) -> Array:
 		save()
 		changed.emit()
 	return paid
+
+
+## 合同难度 → 制式券档（击杀首领合同恒特种——特种券唯一来源）
+func _voucher_kind_of(ctype: String, diff: String) -> String:
+	if ctype == "kill_boss":
+		return "special"
+	if diff == "hard":
+		return "elite"
+	if diff == "easy":
+		return "recruit"
+	return "standard"
+
+
+## 制式券数量（档外 kind = 0）
+func voucher_count(kind: String) -> int:
+	return maxi(0, _to_i((vouchers as Dictionary).get(kind, 0)))
+
+
+## 出发花券：无券 false 不动状态；扣一张存盘
+func consume_voucher(kind: String) -> bool:
+	if voucher_count(kind) <= 0:
+		return false
+	vouchers[kind] = voucher_count(kind) - 1
+	save()
+	changed.emit()
+	return true
 
 
 func owns_scope(id: String) -> bool:

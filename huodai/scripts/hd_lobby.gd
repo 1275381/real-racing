@@ -210,6 +210,12 @@ func handle_key(code: int) -> bool:
 			if _tab != 0:
 				return false
 			_cycle_map()
+		KEY_K:
+			# 出发页=制式套循环（2026-12-31 三角洲制式装备券：合同发券、出发花券
+			# 换预组装备上场）；他页静默不消费
+			if _tab != 0:
+				return false
+			_cycle_kit()
 		KEY_N:
 			# 弹种循环（阶段 D）：只在交易行③ 极致备弹区消费（给光标所指枪换/购弹种）
 			if _tab == 2 and _market_sec == 2:
@@ -623,6 +629,13 @@ func _render_deploy(pg: VBoxContainer) -> void:
 	mb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	mb.pressed.connect(_cycle_map)
 	right.add_child(mb)
+	# 制式套循环钮（2026-12-31 三角洲制式装备券）：K 同链；合同发券、出发花一张
+	# 券本局免钱借套内预组装备（自有配装留守零风险）
+	var kb := _mk_btn("制式套：%s ▸" % _kit_label(), 15)
+	_style_btn(kb, false, COL_ACCENT if _kit_key() != "" else _dim(0.6), 10)
+	kb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	kb.pressed.connect(_cycle_kit)
+	right.add_child(kb)
 	# 出发钮（实战主 CTA：措辞点明「实战行动」+ 红橙配色与靶场绿色入口分流）
 	var di := (2 + rows) if _prep_open else 0
 	var dsel := _cur0 == di
@@ -648,7 +661,7 @@ func _render_deploy(pg: VBoxContainer) -> void:
 	pg.add_child(trow)
 	trow.add_child(_prep_tile())
 
-	var hint := _mk_label("鼠标：点右下角「战备」整备装备 · 点卡片装入 · ◀▶ 翻页   键盘：TAB 战备 · 回车 确认/出发 · I 投保 · V 天气 · M 地图 · 1/2/3 切页签 · G 靶场",
+	var hint := _mk_label("鼠标：点右下角「战备」整备装备 · 点卡片装入 · ◀▶ 翻页   键盘：TAB 战备 · 回车 确认/出发 · I 投保 · V 天气 · M 地图 · K 制式套 · 1/2/3 切页签 · G 靶场",
 			13, _dim(0.45))
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pg.add_child(hint)
@@ -1277,16 +1290,17 @@ func _fire_deploy() -> void:
 		show_hint("出发配置里有已丢失的枪械，已调整 —— 再确认一次")
 		return
 	var ins := _insure and _stash.insurance_price(_stash.loadout) > 0 \
-			and _stash.cash >= _stash.insurance_price(_stash.loadout)
+			and _stash.cash >= _stash.insurance_price(_stash.loadout) \
+			and _kit_key() == ""   # 制式套局不带自有装备，保险无从谈起
 	hide_lobby()
-	deploy_requested.emit({"primary": p, "secondary": s, "insured": ins,
-			"variant": variant_key(), "map": map_key()})
+	deploy_requested.emit(_deploy_payload(p, s, ins))
 
 
-## 出发 payload 组装（阶段 C 抽出：测试不发射信号也能取变体/地图字段）
+## 出发 payload 组装（阶段 C 抽出：测试不发射信号也能取变体/地图字段；
+## kit = 制式套（"" = 自备，2026-12-31）
 func _deploy_payload(p: String, s: String, ins: bool) -> Dictionary:
 	return {"primary": p, "secondary": s, "insured": ins,
-			"variant": variant_key(), "map": map_key()}
+			"variant": variant_key(), "map": map_key(), "kit": _kit_key()}
 
 
 ## 天气变体（阶段 C）：键序循环 + 名称；夜/雨/雾局敌人视距/枪声/战利品有差异
@@ -1321,6 +1335,42 @@ func map_name() -> String:
 func _cycle_map() -> void:
 	_map_idx = (_map_idx + 1) % MAP_KEYS.size()
 	_refresh_all()
+
+
+# ================= 制式套（2026-12-31 三角洲制式装备券：合同发券、出发花券） =================
+
+const KIT_ORDER := ["", "recruit", "standard", "elite", "special"]
+
+## 实际生效的制式套：选择持久但券耗尽时出发自动回落自备（读侧净化，存储不动）
+func _kit_key() -> String:
+	if _stash.kit_sel != "" and _stash.voucher_count(_stash.kit_sel) <= 0:
+		return ""
+	return _stash.kit_sel
+
+
+func _kit_label() -> String:
+	var k := _kit_key()
+	if k == "":
+		return "自备"
+	var def: Dictionary = HDData.kit_by_id(k)
+	return "%s ×%d" % [str(def.get("name", k)), _stash.voucher_count(k)]
+
+
+## 制式套循环（K 键 / 出发栏按钮）：跳过券为 0 的档；全 0 驻留自备并指路合同
+func _cycle_kit() -> void:
+	var cur := _kit_key()
+	var i: int = KIT_ORDER.find(cur)
+	if i < 0:
+		i = 0
+	for step in range(1, KIT_ORDER.size() + 1):
+		var nxt: String = KIT_ORDER[(i + step) % KIT_ORDER.size()]
+		if nxt == "" or _stash.voucher_count(nxt) > 0:
+			_stash.kit_sel = nxt
+			_stash.save()
+			_stash.changed.emit()
+			_refresh_all()
+			return
+	show_hint("制式券从合同来 —— 撤离结算完成合同后发放")
 
 
 func _fire_range() -> void:

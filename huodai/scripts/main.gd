@@ -51,6 +51,7 @@ var _regen_left := 0.0               # 止痛药待缓回血量
 var _warned := {}                    # 局时提醒（已提示的剩余秒档）
 var _airdrop_fired := false          # 本局空投已投放
 var _raid_wear := {}                 # 本局各枪磨损（开火发数 × DUR_PER_SHOT，局终写回 stash）
+var _kit_id := ""                    # 本局制式套（"" = 自备；花券换套内预组装备，2026-12-31）
 var _raid_insured := false           # 本局出发时投了保
 var _last_deploy := {}               # 上次出发参数（重开沿用地图/天气/保险，不退回默认晴天裸局）
 var _range_gun := ""                 # 靶场试枪的主武器（空 = 出发配装；免费试打不需要拥有，离场清）
@@ -341,6 +342,10 @@ func _eff_sup(gid: String) -> bool:
 func _eff_ammo(gid: String) -> String:
 	if _fit_trial(gid) and _range_fit.has("ammo"):
 		return str(_range_fit["ammo"])
+	# 制式套局：套内枪用套内弹种（不改 stash 弹种档——自己的配装留守不动；
+	# mode 门防局后残留 _kit_id 污染靶场试枪弹种）
+	if mode == Mode.MISSION and _kit_id != "" and gid == _kit_gun():
+		return str(HDData.kit_by_id(_kit_id).get("ammo", "lv1"))
 	return stash.ammo_kind_of(gid)
 
 
@@ -365,6 +370,10 @@ func _fit_key(gid: String) -> String:
 func _reserve_for(gun_id: String) -> int:
 	if mode == Mode.RANGE:
 		return RANGE_RESERVE
+	# 制式套局：套内枪发满额套内备弹（不读库存——首读礼物/扣账全不发生）；
+	# mode 门防套内配置泄漏进靶场（局后 _kit_id 不清，靶场读它就是旧弹种假象）
+	if mode == Mode.MISSION and _kit_id != "" and gun_id == _kit_gun():
+		return maxi(0, int(HDData.RESERVE.get(gun_id, 0)))
 	return stash.ammo_of(gun_id)
 
 ## M14 专属配件解锁态 → 环境变量（静态枪匠工厂 _ar_build 读它挂视觉件；
@@ -415,6 +424,17 @@ func _start_mission(loadout: Dictionary) -> void:
 	_extract_t = 0.0
 	paused = false
 	_raid_live = true
+	# 制式套（2026-12-31 三角洲制式装备券规则）：出发花一张券 = 本局免钱借装
+	# ——套内枪满备弹上场、自有配装/现金/库存零动；券没了自动回落自备（出发页
+	# 已按券量净化，这里是重开等旁路的兜底）。覆盖 primary 后快照才是真实携行
+	_kit_id = ""
+	var kit_req := str(loadout.get("kit", ""))
+	if kit_req != "" and not HDData.kit_by_id(kit_req).is_empty() \
+			and stash.consume_voucher(kit_req):
+		_kit_id = kit_req
+		loadout["primary"] = str(HDData.kit_by_id(_kit_id)["gun"])
+		loadout["secondary"] = ""
+		loadout["insured"] = false   # 套内局不带自有装备，保险无从谈起
 	_raid_loadout = loadout.duplicate()
 	_last_deploy = loadout.duplicate()
 	_raid_wear = {}
@@ -445,9 +465,13 @@ func _start_mission(loadout: Dictionary) -> void:
 			loot._spawn_ground(drop["item"], drop["pos"])
 		_inject_keycards()
 	_inject_consumables()   # 医疗物资两图通用（钥匙卡仅 dam 锁房才有意义）
+	if _kit_id != "":
+		_inject_kit_meds()   # 制式套医疗：套内配发（uid kit_ 前缀，与自购同链使用）
 	# 起始甲（③区购买档）满耐久上场；没买 = 无甲（level 0）。必须每局都设：
 	# 旧版只在买了时才设，局内穿上的五/六级甲会免费带进之后每一局
-	player.wear_armor(stash.armor_buy_lv)
+	# 制式套局：穿套内甲（不走 armor_buy_lv，自己的甲档留守不动）
+	player.wear_armor(int(HDData.kit_by_id(_kit_id).get("armor", 0))
+			if _kit_id != "" else stash.armor_buy_lv)
 	# 随机出生（每图 5 处图缘，改进方案第 6 节）
 	var sp_list: Array = world.spawn_points()
 	var sp: Vector3 = sp_list[randi() % sp_list.size()]
@@ -525,6 +549,11 @@ func _briefing_cards() -> Array:
 	if not ct_lines.is_empty():
 		cards.append({"title": "今日合同 · 撤离结算", "color": Color(0.95, 0.85, 0.4),
 			"lines": ct_lines})
+	# 制式套卡（2026-12-31）：套内局亮出套内配置——撤离发制式券的玩法提示一并带出
+	if _kit_id != "":
+		var kit: Dictionary = HDData.kit_by_id(_kit_id)
+		cards.append({"title": "制式套 · %s" % str(kit.get("name", _kit_id)),
+			"color": Color(0.6, 0.9, 1.0), "lines": [str(kit.get("desc", ""))]})
 	cards.append({"title": "风险", "color": Color(1.0, 0.7, 0.36),
 		"lines": ["阵亡丢随身装备与背包", "贵重小件入安全箱（Tab）"]})
 	return cards
@@ -569,6 +598,26 @@ func _inject_carry(it: Dictionary) -> void:
 	if loot.try_add_rig(it):
 		return
 	loot._spawn_ground(it, player.pos)
+
+
+## ---- 制式套（2026-12-31 三角洲制式装备券）----
+
+## 本局套内枪 id（自备局 ""）
+func _kit_gun() -> String:
+	return str(HDData.kit_by_id(_kit_id).get("gun", ""))
+
+
+## 套内医疗注入（背包 first-fit → 胸挂 → 落地兜底）：套内配发与自购同链使用，
+## 阵亡随包丢（本来就不是你的——零自有风险语义自洽）
+func _inject_kit_meds() -> void:
+	var ms: Dictionary = HDData.kit_by_id(_kit_id).get("meds", {})
+	var ki := 0
+	for kind in ms.keys():
+		for n in int(ms[kind]):
+			ki += 1
+			var c: Dictionary = HDData.make_consumable(str(kind))
+			c["uid"] = "kit_%s_%d" % [str(kind), ki]
+			_inject_carry(c)
 
 func _enter_range() -> void:
 	# 从实战转靶场（暂停菜单「2 重开靶场」）= 放弃行动，视同阵亡（装备与背包丢失）；
@@ -668,8 +717,10 @@ func _apply_mode_visuals() -> void:
 func _lose_raid() -> Dictionary:
 	_raid_live = false
 	thrower.reset_all()
-	_reclaim_ammo()   # 先按实际剩余备弹记账（保险退回的是真剩下的那些发数）
-	_apply_wear()
+	# 制式套局：套内备弹/磨损不回写（租借制——阵亡本来就只丢套内装备）
+	if _kit_id == "":
+		_reclaim_ammo()   # 先按实际剩余备弹记账（保险退回的是真剩下的那些发数）
+		_apply_wear()
 	var bag_v := 0
 	var bag := loot.drain()
 	bag.append_array(loot.drain_rig())   # 胸挂内容物计入阵亡损失明细（本体阵亡丢弃语义不变）
@@ -758,8 +809,10 @@ func _win_raid(via: String = "main") -> void:
 	bag.append_array(loot.drain_rig())   # 胸挂与背包同权入库（终审 R2：缺此胸挂内容物直接丢失）
 	bag.append_array(loot.drain_secure())
 	var n := stash.deposit(bag)
-	_reclaim_ammo()   # 撤离：战利品入库 + 剩余备弹写回库存
-	_apply_wear()
+	# 制式套局：备弹/磨损不回写库存——套内枪是租的（否则套内高级弹白嫖进自家库存）
+	if _kit_id == "":
+		_reclaim_ammo()   # 撤离：战利品入库 + 剩余备弹写回库存
+		_apply_wear()
 	stash.record_raid(true, _kills, _raid_t)
 	# 合同结算（阶段 A）：value 类按带出价值判定 + 所有已完成合同发奖金
 	var paid_ct: Array = stash.settle_contracts(int(value))
@@ -773,6 +826,14 @@ func _win_raid(via: String = "main") -> void:
 	if not paid_ct.is_empty():
 		lines.append(["合同 ×%d · 奖金 ₵%s" % [paid_ct.size(), HDHud._fmt(ct_total)],
 				HDHud.COL_ACCENT])
+		# 制式券播报（2026-12-31）：合同发券（easy→新兵/med→标准/hard→精锐/首领→特种）
+		var vk_names := {}
+		for pc in paid_ct:
+			vk_names[str(pc.get("voucher_name", ""))] = true
+		vk_names.erase("")
+		if not vk_names.is_empty():
+			lines.append(["制式券 +%d · %s" % [paid_ct.size(), "、".join(vk_names.keys())],
+					Color(0.6, 0.9, 1.0)])
 	hud.show_result(true, {
 		"kills": _kills, "value": value, "deposited": n,
 		"time_sec": _raid_t, "rank": _rank_of(value), "lines": lines,
