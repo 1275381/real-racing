@@ -26,14 +26,15 @@ const JUMP_LEAP_MUL := 1.3      # 疾跑跳水平沿速倍率（2026-12-27 用�
 const AIR_ACCEL := 5.0          # 空中操向加速度（地面 18 的弱化档——沿速保持、可轻纠向）
 const AIR_DECEL := 3.5          # 空中松键减速度（地面 24 的弱化档——跳出去的动量不被瞬杀）
 ## 翻滚（2026-12-27 用户「增加一个翻滚技能，长按P键使用」；2026-12-28
-## 「翻滚的距离得快一点，远一点」提速加远）：P 长按 ≥ROLL_HOLD 触发，朝
-## 移动方向（无输入 = 面向）快速翻滚；翻滚全程 = 闪避帧（敌弹不命中，
-## soldiers/main 双侧闸门），CD ROLL_CD——躲弹节奏技，位移 ≈ 4.0m
+## 「翻滚的距离得快一点，远一点」提速加远；2026-12-31「将翻滚键改为V」）：
+## V 长按 ≥ROLL_HOLD 触发，朝移动方向（无输入 = 面向）快速翻滚；翻滚全程 =
+## 闪避帧（敌弹不命中，soldiers/main 双侧闸门），CD ROLL_CD——躲弹节奏技，
+## 位移 ≈ 4.0m
 const ROLL_T := 0.5             # 翻滚时长（s）
 const ROLL_SPEED := 12.0        # 翻滚初速（m/s，线性衰减到 ROLL_END）
 const ROLL_END := 4.0           # 翻滚末速（位移 ≈ (12+4)/2×0.5 = 4.0m）
 const ROLL_CD := 4.0            # 冷却（s）
-const ROLL_HOLD := 0.25         # P 长按阈值（s；短按不触发）
+const ROLL_HOLD := 0.25         # 长按阈值（s；短按不触发）
 const EYE_H_ROLL := 0.75        # 翻滚眼高下潜（滚动观感）
 const PUSH_R := 0.5             # 障碍推出半径（onfoot 同款）
 const BASE_FOV := 75.0
@@ -91,8 +92,8 @@ var dodge := false
 var _roll_t := 0.0        # 翻滚剩余时长
 var _roll_dir := Vector3.ZERO   # 翻滚方向（移动输入方向，无输入 = 面向）
 var _roll_cd := 0.0       # 翻滚冷却剩余
-var _p_hold := 0.0        # P 长按累计
-var _p_used := false      # 本次长按已触发（防按住连滚）
+var _roll_hold := 0.0        # 翻滚键长按累计（V，2026-12-31 改键）
+var _roll_used := false      # 本次长按已触发（防按住连滚）
 var lean := 0.0            # 探头目标（-1 左 / 0 中 / +1 右，Q/E 按住）
 var lean_cur := 0.0        # 探头平滑值（向 lean 过渡；相机侧移/侧滚都吃它）
 
@@ -232,8 +233,8 @@ func enter(spawn: Vector3) -> void:
 	dodge = false
 	_roll_t = 0.0
 	_roll_cd = 0.0
-	_p_hold = 0.0
-	_p_used = false
+	_roll_hold = 0.0
+	_roll_used = false
 	lean = 0.0
 	lean_cur = 0.0
 	pitch = 0.0
@@ -285,16 +286,16 @@ func update(dt: float) -> void:
 		if sprinting or _speed >= RUN * 0.85:
 			_move_velocity *= JUMP_LEAP_MUL
 	_jump_prev = j_now
-	# 翻滚（P 长按 ≥0.25s，2026-12-27 用户定案）：趴姿/滞空/冷却中不触发；
-	# 触发后 _p_used 锁住本次按住（防按住连滚），松键复位
+	# 翻滚（长按 ≥0.25s 触发，2026-12-31 改绑 V）：趴姿/滞空/冷却中不触发；
+	# 触发后 _roll_used 锁住本次按住（防按住连滚），松键复位
 	if _roll_cd > 0.0:
 		_roll_cd = maxf(0.0, _roll_cd - dt)
-	var p_now := Input.is_action_pressed("hd_roll")
-	if p_now and not proning and not airborne and not rolling \
+	var roll_now := Input.is_action_pressed("hd_roll")
+	if roll_now and not proning and not airborne and not rolling \
 			and _roll_cd <= 0.0 and _roll_t <= 0.0:
-		_p_hold += dt
-		if _p_hold >= ROLL_HOLD and not _p_used:
-			_p_used = true
+		_roll_hold += dt
+		if _roll_hold >= ROLL_HOLD and not _roll_used:
+			_roll_used = true
 			rolling = true
 			dodge = true
 			_roll_t = ROLL_T
@@ -304,8 +305,8 @@ func update(dt: float) -> void:
 					+ Vector3(-cos(yaw), 0, sin(yaw)) * ms).normalized()
 				if rd.length() > 0.01 else Vector3(sin(yaw), 0, cos(yaw)))
 	else:
-		_p_hold = 0.0
-		_p_used = false
+		_roll_hold = 0.0
+		_roll_used = false
 	# 探头（Q/E 按住，疾跑/趴姿收头）：目标 ±1，lean_cur 平滑过渡（≈0.17s）
 	var lean_t := 0.0
 	if not sprinting and not proning and not rolling:

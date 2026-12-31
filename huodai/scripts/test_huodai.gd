@@ -1985,8 +1985,12 @@ func _run() -> void:
 		main.player.update(1.0 / 60.0)
 	check("松 Z 起身：眼高回站姿", absf(main.player.eye_h() - 1.55) < 0.05
 		and not main.player.proning, "eye=%.2f" % main.player.eye_h())
-	# 翻滚（2026-12-27 用户「翻滚技能，长按P键使用」）：P 长按 ≥0.25s 触发、
-	# 朝移动方向 2.8m 位移、CD 4s、翻滚帧闪避敌弹（双侧闸门）
+	# 翻滚（2026-12-27 用户「翻滚技能，长按P键使用」→ 2026-12-31「将翻滚键改为V」）：
+	# V 长按 ≥0.25s 触发、朝移动方向 ~4m 位移、CD 4s、翻滚帧闪避敌弹（双侧闸门）
+	# 键位锁（检视键 J 先例：注册走 physical_keycode——查 keycode 永假）
+	var roll_ev: InputEventKey = InputMap.action_get_events("hd_roll")[0]
+	check("翻滚键绑 V（physical_keycode）", roll_ev.physical_keycode == KEY_V,
+		str(roll_ev.physical_keycode))
 	Input.action_press("hd_roll")
 	for f in 10:   # 长按 0.167s < 0.25s 阈值：不触发
 		main.player.update(1.0 / 60.0)
