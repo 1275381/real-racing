@@ -2550,6 +2550,46 @@ func _run() -> void:
 		not (HDData.USE_KEYS as Array).has("keycard")
 			and not (HDData.THROW_KEYS as Dictionary).has("keycard")
 			and main.loot.backpack.is_empty())
+	# 真实按键路径锁（246e421 教训：直调/直 route 都绕过实机消费链——真键
+	# parse+flush 走 _unhandled_input→_route_key 与 hud._input 消费链）：
+	# 真 7 投掷 → 真 F 开平板 → 真 F 收平板（paused 恢复）→ 真 7 再投仍可用
+	var tap_hd := func(c: int) -> void:
+		# keycode+physical 双设：_route_key 读 event.keycode——只设 physical 时
+		# keycode=KEY_NONE（0），路由永远拿不到键（探针 v2 实证）
+		var ev_k: InputEventKey = InputEventKey.new()
+		ev_k.keycode = c
+		ev_k.physical_keycode = c
+		ev_k.pressed = true
+		Input.parse_input_event(ev_k)
+		Input.flush_buffered_events()
+		var ev_k2: InputEventKey = InputEventKey.new()
+		ev_k2.keycode = c
+		ev_k2.physical_keycode = c
+		ev_k2.pressed = false
+		Input.parse_input_event(ev_k2)
+		Input.flush_buffered_events()
+	for f_rp in 200:
+		main.thrower.update(1.0 / 60.0)   # 清上一颗练习雷（弹道/引信走完）
+	tap_hd.call(KEY_7)
+	await frames(2)
+	check("真键 7：靶场练习投掷出膛（Input→_unhandled_input→_route_key 全路径）",
+		main.thrower._projs.size() == 1, str(main.thrower._projs.size()))
+	tap_hd.call(KEY_F)
+	await frames(3)
+	var pad_was: bool = bool(main.hud.pad_open)
+	tap_hd.call(KEY_F)
+	await frames(3)
+	for f_rp3 in 200:
+		main.thrower.update(1.0 / 60.0)   # 第一颗雷引信走完（pad 冻结期不飞，恢复后续炸）
+	tap_hd.call(KEY_7)
+	await frames(2)
+	check("真键 F 开关平板（开=%s）→ paused 恢复 → 再投仍出膛" % str(pad_was),
+		not bool(main.hud.pad_open) and not bool(main.paused)
+			and main.thrower._projs.size() == 1,
+		"pad=%s paused=%s projs=%d" % [str(main.hud.pad_open), str(main.paused),
+			main.thrower._projs.size()])
+	for f_rp2 in 200:
+		main.thrower.update(1.0 / 60.0)   # 清场：别把练习雷带进下游
 	main._enter_range()
 	await frames(3)
 	check("临时配件·夹具：真实装配 = 机瞄/无握把/裸枪口/一级弹",
