@@ -2,7 +2,8 @@ extends Node
 ## 烽火地带 —— 投掷物系统（2026-10「更好玩」阶段 D）
 ## 破片雷（AoE 130 伤害 7m 衰减 + 惊动 90m）/ 烟雾弹（12s 烟球遮 AI 视线）/
 ## 闪光弹（9m 内有视线士兵致盲 2.5s · 玩家正对白屏渐退）。
-## 抛物线弹道（重力 + 出手速度），落地起爆。无 class_name（preload 先例）。
+## 抛物线弹道（重力 9.8 + 出手 17 m/s + 多次弹跳 + 落地滚动）；引信分型=破片 2.6s 延时
+## /闪光 1.8s 空爆/烟雾撞击落地放烟。无 class_name（preload 先例）。
 ## 士兵视线遮蔽：smoke_spheres 静态表 + blocks_sight(a,b)——HDSoldiers._blocked 调。
 
 static var smoke_spheres: Array = []   # [{pos, r, t}]（本局活烟球；reset 清）
@@ -86,8 +87,10 @@ func throw_one(kind: String, from: Vector3, dir: Vector3) -> void:
 	node.add_child(body)
 	node.position = from
 	add_child(node)
-	_projs.append({"kind": kind, "node": node, "vel": dir.normalized() * 13.0
-			+ Vector3(0.0, 3.5, 0.0), "t": 0.0, "landed": false, "fuse_t": 0.0})
+	# 出手速度 17 m/s（真实投掷档；旧 13 + 重力 19 → 扔 ~9m 就砸地 = 「下坠不科学」）
+	_projs.append({"kind": kind, "node": node, "vel": dir.normalized() * 17.0
+			+ Vector3(0.0, 2.5, 0.0), "t": 0.0, "landed": false, "fuse_t": 0.0,
+			"touched": false})
 
 
 func update(dt: float) -> void:
@@ -96,32 +99,63 @@ func update(dt: float) -> void:
 		var p: Dictionary = _projs[i]
 		var n := p["node"] as Node3D
 		var v: Vector3 = p["vel"]
-		if not p["landed"]:
-			v.y -= 19.0 * dt
+		if not bool(p["landed"]):
+			# 飞行段：真实重力 9.8（旧 19 ≈ 两倍重力——砸地太快 = 「下坠不科学」根因）
+			v.y -= 9.8 * dt
 			# 撞墙反弹（旧版只看地面高度，雷直接穿墙飞进楼里）
 			var step := v * dt
 			var sl := step.length()
 			if sl > 0.0001 and _world.wall_hit(n.position, step / sl, sl + 0.08) < sl + 0.08:
-				v.x *= -0.35
-				v.z *= -0.35
+				v.x *= -0.45
+				v.z *= -0.45
 				step = Vector3(0.0, v.y * dt, 0.0)
 			n.position += step
-			n.rotate_x(dt * 6.0)
+			n.rotate_x(dt * 7.0)
 			var gy: float = _world.ground_height(n.position.x, n.position.z, n.position.y)
 			if n.position.y <= gy + 0.07:
 				n.position.y = gy + 0.07
-				if v.y < -3.0:
-					v.y = -v.y * 0.35   # 弱反弹
-					v.x *= 0.6
-					v.z *= 0.6
+				p["touched"] = true   # 撞击引信记号（烟雾弹落地即放烟）
+				if v.y < -2.2:
+					v.y = -v.y * 0.42   # 真实弹性：蹦起再落（可多次，每次衰能）
+					v.x *= 0.72
+					v.z *= 0.72
 				else:
-					p["landed"] = true
+					p["landed"] = true   # 弹不起来 → 转入滚动
 				p["vel"] = v
+		else:
+			# 滚动段（旧版落地即钉死——雷落地纹丝不动同样不科学）：贴地随坡滚 +
+			# 摩擦减速（~0.66g），慢到 0.25 m/s 以下静止；滚中撞墙折返
+			var hv := Vector3(v.x, 0.0, v.z)
+			var sp := hv.length()
+			if sp > 0.25:
+				hv = hv.normalized() * maxf(0.0, sp - 6.5 * dt)
+				var step2 := hv * dt
+				var sl2 := step2.length()
+				if sl2 > 0.0001 and _world.wall_hit(n.position, step2 / sl2, sl2 + 0.08) < sl2 + 0.08:
+					hv *= -0.4
+					step2 = Vector3.ZERO
+				n.position += step2
+				n.position.y = _world.ground_height(
+						n.position.x, n.position.z, n.position.y) + 0.07
+				n.rotate_x(dt * 8.0)
+				v = Vector3(hv.x, 0.0, hv.z)
+			else:
+				v = Vector3.ZERO
+			p["vel"] = v
 		p["fuse_t"] = float(p["fuse_t"]) + dt
 		p["t"] = float(p["t"]) + dt
-		var boom_at := 0.9 if str(p["kind"]) == "frag" else 0.5
-		if float(p["fuse_t"]) >= boom_at or float(p["t"]) > 4.0:
-			_detonate(str(p["kind"]), n.position)
+		# 引信分型（2027-01-01 弹道科学化）：破片延时 2.6s（三角洲 ~3s 档；旧 0.9s
+		# 经常还在空中就炸）/ 闪光空爆 1.8s / 烟雾撞击引信落地即放烟
+		var kind_p := str(p["kind"])
+		var boom := false
+		if kind_p == "frag":
+			boom = float(p["fuse_t"]) >= 2.6
+		elif kind_p == "flash":
+			boom = float(p["fuse_t"]) >= 1.8
+		else:
+			boom = bool(p.get("touched", false))
+		if boom or float(p["t"]) > 8.0:
+			_detonate(kind_p, n.position)
 			n.queue_free()
 			_projs.remove_at(i)
 	# 视觉寿元

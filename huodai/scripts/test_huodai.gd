@@ -1408,8 +1408,8 @@ func _run() -> void:
 	main._route_key(KEY_7)
 	check("7 键投掷：库存 -1 + 投掷物在飞", main.stash.throwables_of("frag") == n_frag0 - 1
 		and main.thrower._projs.size() == 1)
-	for i in 30:
-		main.thrower.update(0.06)   # 1.8s 快进：弹道落地 + 引信起爆
+	for i in 50:
+		main.thrower.update(0.06)   # 3.0s 快进：弹道落地 + 延时引信起爆（破片 2.6s 档）
 	check("投掷物全部起爆（无残留）", main.thrower._projs.is_empty())
 	main.stash.consume_throwable("smoke")   # 直接消耗走起爆直测（弹道已验）
 	main.thrower._detonate("smoke", main.player.pos + Vector3(4.0, 0.5, 0.0))
@@ -2501,6 +2501,24 @@ func _run() -> void:
 		main.thrower._projs.is_empty() and main.player.health >= self_hp - 0.01,
 		"projs=%d hp=%.1f→%.1f" % [main.thrower._projs.size(), self_hp,
 			main.player.health])
+	# 弹道科学化（2027-01-01 用户「手雷的下坠不科学」）：真实重力 9.8 + 出手
+	# 17 m/s + 多次弹跳 + 落地滚动（旧：重力 19 + 13 m/s + 落地钉死 = ~8m 砸死）
+	main._throw_item("frag")
+	var flat_from: Vector3 = main.player.pos
+	for f_fl in 144:   # 2.4s（破片引信 2.6 前夜）：飞行 + 弹跳 + 滚动
+		main.thrower.update(1.0 / 60.0)
+	var gn: Node3D = null
+	if main.thrower._projs.size() > 0:
+		gn = main.thrower._projs[0]["node"] as Node3D
+	var carry: float = -1.0
+	if gn != null:
+		carry = Vector2(gn.position.x - flat_from.x,
+				gn.position.z - flat_from.z).length()
+	check("手雷携行距离（平抛 2.4s ≥ 12m——旧物理 ~8m 砸死）", carry >= 12.0,
+		"%.1fm" % carry)
+	for f_fl2 in 60:
+		main.thrower.update(1.0 / 60.0)
+	check("延时引信到点起爆（2.6s 档）", main.thrower._projs.is_empty())
 	# 破片 AoE 喂假人（单测口径：贴胸命中走 on_hit 三角洲甲公式，血量掉）
 	main.targets.reset_all()
 	var dum0: Dictionary = main.targets._targets[0]
