@@ -419,7 +419,9 @@ static func variant_name() -> String:
 const THROWABLES := {
 	"frag": {"name": "破片雷", "price": 600, "max": 3, "r": 7.0, "dmg": 130.0,
 		"fuse": 0.9},
-	"smoke": {"name": "烟雾弹", "price": 300, "max": 2, "r": 5.5, "cloud_t": 12.0},
+	# smoke r：烟雾云半径（视觉球 scale = r×0.55 + AI 遮挡球同径）——5.5 旧值
+	# 视觉直径 ~6m 糊一脸（2027-01-01 用户「烟雾弹太大了」收 3.5，弹罐 13cm 不动）
+	"smoke": {"name": "烟雾弹", "price": 300, "max": 2, "r": 3.5, "cloud_t": 12.0},
 	"flash": {"name": "闪光弹", "price": 400, "max": 2, "r": 9.0, "blind_t": 2.5},
 }
 const THROW_KEYS := {"frag": KEY_7, "smoke": KEY_8, "flash": KEY_9}

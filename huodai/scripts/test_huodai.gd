@@ -2606,6 +2606,17 @@ func _run() -> void:
 	main.thrower.reset_all()
 	check("三种雷弹体最长边 ≤0.2m（烟罐/闪光柱/破片球——旧默认 mesh 2m/1m 巨物）",
 		sz_max > 0.0 and sz_max <= 0.2, "%.2fm" % sz_max)
+	# 烟云尺寸锁（2027-01-01 用户「烟雾弹太大了，必须要像现在一样很小」：弹罐
+	# 13cm 保持，收的是炸出的烟云——视觉球 scale=r×0.55 + AI 遮挡球同径）
+	main.thrower._detonate("smoke", main.player.pos + Vector3(4.0, 0.5, 0.0))
+	var smk: Dictionary = main.thrower.smoke_spheres[0] \
+			if main.thrower.smoke_spheres.size() > 0 else {}
+	check("烟雾云遮挡球 3.5m（旧 5.5 直径 ~6m 糊一脸）",
+		not smk.is_empty() and absf(float(smk["r"]) - 3.5) < 0.01
+			and absf(float(HDData.THROWABLES["smoke"]["r"]) - 3.5) < 0.01,
+		"sphere=%s def=%s" % [str(smk.get("r", "?")),
+			str(HDData.THROWABLES["smoke"]["r"])])
+	main.thrower.smoke_spheres.clear()   # 清烟：别让烟球挡下游视线类断言
 	main._enter_range()
 	await frames(3)
 	check("临时配件·夹具：真实装配 = 机瞄/无握把/裸枪口/一级弹",
