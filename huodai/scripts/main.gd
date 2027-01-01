@@ -227,6 +227,7 @@ func _ready() -> void:
 	thrower = preload("res://scripts/hd_throw.gd").new()
 	add_child(thrower)
 	thrower.setup(world, player, soldiers, hud)
+	thrower.targets_ref = targets   # 靶场练习雷破片喂假人（practice 时 _detonate 消费）
 	_sync_m14_mods_env()   # stash 建好后才有解锁态（之前调会读空 stash 报脚本错）
 	lobby = HDLobby.new()
 	add_child(lobby)
@@ -1439,17 +1440,20 @@ func _step_range(dt: float) -> void:
 	_step_footsteps()
 	guns.update(dt)
 	targets.update(dt)
+	thrower.update(dt)   # 练习投掷：弹道/起爆/特效（2027-01-01 靶场可用道具）
+	_step_use(dt)        # 练习用物资读条（不扣包不扣库存；提示信道经 _using 门接管）
 	hud.set_ammo(guns.ammo, guns.reserve)
 	hud.set_caliber(Guns.caliber_of(guns.cur_id))   # 口径铭牌（AR57 验收特征12）
 	hud.set_health(player.health, 100.0)
 	hud.set_score(targets.score, targets.best, "靶距 %dm · 移动 %dm %s · 台上平板可调"
 			% [int(targets.range_dist), int(targets.mover_dist),
 				HDTargets.SWING_MODE_NAMES[targets.swing_mode]])
-	# 平板近距提示（靶场内唯一提示写者——闲置时清屏，信道纪律）
-	if targets.pad_near(player.pos):
-		hud.set_prompt("按 F 打开靶场平板（选枪 · 临时配件 · 调靶）", -1.0)
-	else:
-		hud.set_prompt("", 0.0)
+	# 平板近距提示（闲置时的提示写者；练习用物资读条期间信道让给 _step_use）
+	if _using.is_empty():
+		if targets.pad_near(player.pos):
+			hud.set_prompt("按 F 打开靶场平板（选枪 · 临时配件 · 调靶）", -1.0)
+		else:
+			hud.set_prompt("", 0.0)
 	# 左上角 TTK（2026-11-01 用户需求）：当前枪+弹种+假人甲/血实时推演
 	hud.set_ttk(_range_ttk_text())
 	var sc: Dictionary = _scope_for(guns.cur_id)
@@ -1661,13 +1665,16 @@ func _airdrop_looted() -> bool:
 	return false
 
 ## 用物资（3/4/5/6 或背包「使用」）：读条期间收枪；医疗包满血/护甲满拒用
+## 用物资（读条）：实战扣背包件；靶场=练习用（2027-01-01）——不扣包不扣库存，
+## 读条/效果照走（房卡不在 USE_KEYS：靶场天然不可用，实战才随开门消耗）
 func _use_item(kind: String, prefer_zone: String = "") -> void:
-	if not _using.is_empty() or player.dead or not _raid_live:
+	var practice := mode == Mode.RANGE
+	if not _using.is_empty() or player.dead or (not _raid_live and not practice):
 		return
 	var c: Dictionary = HDData.CONSUMABLES.get(kind, {})
 	if c.is_empty():
 		return
-	if int(loot.use_counts().get(kind, 0)) <= 0:
+	if not practice and int(loot.use_counts().get(kind, 0)) <= 0:
 		hud.feed("背包里没有%s" % str(c["name"]), Color(0.85, 0.87, 0.82))
 		return
 	if kind == "medkit" and player.health >= 100.0:
@@ -1690,7 +1697,8 @@ func _use_item(kind: String, prefer_zone: String = "") -> void:
 	# 用物资要收枪：先退出开镜（旧版读条 3 s 期间镜头卡在 6× 镜里退不出来）
 	player.ads = 0.0
 	player.zoom = 1.0
-	_using = {"kind": kind, "t": 0.0, "dur": float(c["use_t"]), "zone": prefer_zone}
+	_using = {"kind": kind, "t": 0.0, "dur": float(c["use_t"]), "zone": prefer_zone,
+		"practice": practice}
 
 func _step_use(dt: float) -> void:
 	if _regen_left > 0.0:
@@ -1706,9 +1714,11 @@ func _step_use(dt: float) -> void:
 	if float(_using["t"]) < float(_using["dur"]):
 		return
 	var use_zone := str(_using.get("zone", ""))   # 先取 prefer 再清态（Tab U 精确扣选中容器件）
+	var practice_u := bool(_using.get("practice", false))   # 先取练习旗再清态
 	_using = {}
 	hud.set_prompt("", 0.0)
-	if not loot.consume(kind, use_zone):
+	# 练习用（靶场）：不扣包不扣库存，效果照走
+	if not practice_u and not loot.consume(kind, use_zone):
 		return
 	match kind:
 		"medkit":
@@ -1724,12 +1734,18 @@ func _step_use(dt: float) -> void:
 				player.armor = minf(player.armor_max(), player.armor + HDData.PLATE_ARMOR)
 		"ammo":
 			var mag := int(Guns.gun_by_id(guns.cur_id).get("mag", 30))
-			guns.reserve += mag * HDData.AMMO_BOX_MAGS
+			if practice_u:
+				guns.reserve = mini(guns.reserve + mag * HDData.AMMO_BOX_MAGS, RANGE_RESERVE)
+			else:
+				guns.reserve += mag * HDData.AMMO_BOX_MAGS
 		"armor4", "armor5", "armor6":
 			player.wear_armor(int(kind.trim_prefix("armor")))
 			hud.feed("已穿上%s（耐久 %d）" % [str(HDData.ARMOR_CLASSES[int(kind.trim_prefix("armor"))]["name"]),
 					int(player.armor_max())], Color(0.49, 0.89, 0.66))
-	hud.feed("用掉 %s" % str(c["name"]), HDData.RARITY[int(c["rarity"])]["color"])
+	if practice_u:
+		hud.feed("%s 练习使用 · 库存不动" % str(c["name"]), Color(0.95, 0.85, 0.4))
+	else:
+		hud.feed("用掉 %s" % str(c["name"]), HDData.RARITY[int(c["rarity"])]["color"])
 	_refresh_bag_hud()
 
 func _on_inv_use(zone: String, idx: int) -> void:
@@ -1794,11 +1810,13 @@ func _route_key(code: int) -> void:
 		_tut_finish("已跳过新手引导")
 		return
 	# 对局内：3/4/5/6 用医疗包 / 止痛药 / 护甲板 / 弹药盒
-	if mode == Mode.MISSION and code >= KEY_3 and code <= KEY_6:
+	# 靶场同键=练习用（2027-01-01 用户「靶场里还可以使用道具……但是不可以使用
+	# 房卡」：不扣库存不扣包——照 RANGE_RESERVE 练习弹口径；房卡不在此列）
+	if (mode == Mode.MISSION or mode == Mode.RANGE) and code >= KEY_3 and code <= KEY_6:
 		_use_item(str(HDData.USE_KEYS[code - KEY_3]))
 		return
-	# 对局内：7/8/9 投破片雷 / 烟雾弹 / 闪光弹（阶段 D）
-	if mode == Mode.MISSION:
+	# 对局内：7/8/9 投破片雷 / 烟雾弹 / 闪光弹（阶段 D）；靶场同键=练习投掷
+	if mode == Mode.MISSION or mode == Mode.RANGE:
 		for tk in HDData.THROW_KEYS:
 			if code == int(HDData.THROW_KEYS[tk]):
 				_throw_item(str(tk))
@@ -1845,18 +1863,29 @@ func _route_key(code: int) -> void:
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 
 
-## 投掷（阶段 D）：库存扣件 → 眼位沿视线抛出（读条中的医疗/换弹互斥）
+## 投掷（阶段 D）：库存扣件 → 眼位沿视线抛出（读条中的医疗/换弹互斥）。
+## 靶场=练习投掷（2027-01-01）：库存零往来、不自伤、破片喂假人（practice 链）
 func _throw_item(kind: String) -> void:
-	if not _raid_live or player.dead or paused:
+	if player.dead or paused:
 		return
 	if not _using.is_empty():
+		return
+	var from := player.pos + Vector3(0.0, 1.55, 0.0)
+	var dir := -player.cam.global_transform.basis.z
+	if mode == Mode.RANGE:
+		thrower.practice = true
+		thrower.throw_one(kind, from, dir)
+		hud.feed("%s 练习投掷 · 库存不动" % str(HDData.THROWABLES[kind]["name"]),
+				Color(0.95, 0.85, 0.4))
+		return
+	if not _raid_live:
 		return
 	if not stash.consume_throwable(kind):
 		var def: Dictionary = HDData.THROWABLES.get(kind, {})
 		hud.feed("没有%s了 —— 交易行⑥区可购" % str(def.get("name", kind)),
 				Color(0.85, 0.87, 0.82))
 		return
-	var from := player.pos + Vector3(0.0, 1.55, 0.0)
-	thrower.throw_one(kind, from, -player.cam.global_transform.basis.z)
+	thrower.practice = false
+	thrower.throw_one(kind, from, dir)
 	hud.feed("%s 出手 · 剩 %d" % [str(HDData.THROWABLES[kind]["name"]),
 			stash.throwables_of(kind)], Color(0.95, 0.85, 0.4))

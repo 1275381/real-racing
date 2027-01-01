@@ -14,6 +14,8 @@ var _hud
 var _projs: Array = []                 # {kind, node, vel, t, landed, fuse_t}
 var _fx: Array = []                    # 爆炸/烟云视觉 {node, t, dur, kind}
 var _flash_t := 0.0                    # 玩家白屏剩余
+var practice := false                  # 靶场练习雷（main 出手前按模式设）：不自伤
+var targets_ref = null                 # HDTargets（practice 时破片喂假人——main 注入）
 
 func setup(world, player, soldiers, hud) -> void:
 	_world = world
@@ -169,11 +171,16 @@ func _detonate(kind: String, at: Vector3) -> void:
 					# 五级甲入肉系数 0，雷炸精英首领恒 0 伤、甲也永不磨损）
 					var dm := dmg0 * (1.0 - 0.6 * d / r)
 					_soldiers.apply_hit(si, dm, false, dm, 4)
-			var pc := Vector3(_player.pos.x, _player.pos.y + 1.2, _player.pos.z)
-			var pd := pc.distance_to(at)
-			if pd <= r and _clear_line(at, pc):
-				var pdm := dmg0 * 0.8 * (1.0 - 0.6 * pd / r)
-				_player.hit(pdm, pdm, 4)
+			# 练习雷（靶场）：不自伤（range 无死亡结算链，炸倒自己=坏档态）；
+			# 破片喂假人——targets.aoe_hit 走 on_hit 同款三角洲甲公式（击杀计分）
+			if not practice:
+				var pc := Vector3(_player.pos.x, _player.pos.y + 1.2, _player.pos.z)
+				var pd := pc.distance_to(at)
+				if pd <= r and _clear_line(at, pc):
+					var pdm := dmg0 * 0.8 * (1.0 - 0.6 * pd / r)
+					_player.hit(pdm, pdm, 4)
+			elif targets_ref != null:
+				targets_ref.aoe_hit(at, r, dmg0)
 			_soldiers.hear_shot(at, 90.0)
 			_fx.push_back(_mk_fx(at, "boom", 0.45, Color(1.0, 0.6, 0.25)))
 		"smoke":

@@ -2481,6 +2481,57 @@ func _run() -> void:
 			and fx_st.riser_fit.is_empty() and fx_st.ammo_kind.is_empty() \
 			and fx_st.ammo_kinds_owned.is_empty() and not fx_st.m14_mods.has("cyclone") \
 			and int(fx_st.cash) == int(fx_snap["cash"])
+	# ===== 靶场道具练习（2027-01-01 用户「靶场里还可以使用道具，比如说破片手雷，
+	# 但是不可以使用房卡」）：7/8/9 练习投掷（库存零往来 · 不自伤 · 破片喂假人）
+	# + 3/4/5/6 练习用物资（不扣包不扣库存）；房卡不在 USE_KEYS/THROW_KEYS——
+	# 实战开门专用，靶场天然不可用
+	main._enter_range()
+	await frames(3)
+	var frag_stock: int = main.stash.throwables_of("frag")
+	main.stash.throwables["frag"] = 3
+	main._throw_item("frag")
+	check("靶场练习投掷：出手不扣库存（frag 3→3）+ 雷在飞",
+		main.stash.throwables_of("frag") == 3 and main.thrower._projs.size() == 1,
+		"stock=%d projs=%d" % [main.stash.throwables_of("frag"),
+			main.thrower._projs.size()])
+	var self_hp: float = main.player.health
+	for f_pj in 300:
+		main.thrower.update(1.0 / 60.0)
+	check("练习雷已起爆（弹道清空）· 练习雷不自伤",
+		main.thrower._projs.is_empty() and main.player.health >= self_hp - 0.01,
+		"projs=%d hp=%.1f→%.1f" % [main.thrower._projs.size(), self_hp,
+			main.player.health])
+	# 破片 AoE 喂假人（单测口径：贴胸命中走 on_hit 三角洲甲公式，血量掉）
+	main.targets.reset_all()
+	var dum0: Dictionary = main.targets._targets[0]
+	var dum_hp0: float = float(dum0["hp"])
+	var dum_root: Node3D = dum0["root"]
+	var dum_piv: Node3D = dum0["pivot"]
+	var dum_at := Vector3(dum_root.position.x + dum_piv.position.x,
+			dum_root.position.y + 1.0, dum_root.position.z)
+	var dum_hits: int = main.targets.aoe_hit(dum_at, 7.0, 130.0)
+	check("破片 AoE 喂假人（贴胸命中 · 血量掉）", dum_hits >= 1
+		and float(dum0["hp"]) < dum_hp0 - 60.0,
+		"hits=%d hp=%.0f→%.0f" % [dum_hits, dum_hp0, float(dum0["hp"])])
+	main.targets.reset_all()   # 清 AoE 计分污染（击杀计分/立起回满）
+	main.stash.throwables["frag"] = frag_stock   # 夹具复位（污染守卫）
+	# 练习用物资：读条后效果生效 + 库存/包零扣
+	var med_stock: int = main.stash.consumables_of("medkit")
+	main.player.health = 60.0
+	main._use_item("medkit")
+	check("靶场练习用物资：读条带 practice 旗", not main._using.is_empty()
+		and bool(main._using.get("practice", false)),
+		str(main._using.keys()))
+	for f_um in 300:
+		main._step_use(1.0 / 60.0)
+	check("练习医疗包：回血生效 · 库存零扣 · 包零扣",
+		main.player.health > 60.0 and main.stash.consumables_of("medkit") == med_stock
+			and main.loot.backpack.is_empty(),
+		"hp=%.0f stock=%d" % [main.player.health, main.stash.consumables_of("medkit")])
+	check("房卡天然排除（USE_KEYS/THROW_KEYS 无 keycard · 靶场包空）",
+		not (HDData.USE_KEYS as Array).has("keycard")
+			and not (HDData.THROW_KEYS as Dictionary).has("keycard")
+			and main.loot.backpack.is_empty())
 	main._enter_range()
 	await frames(3)
 	check("临时配件·夹具：真实装配 = 机瞄/无握把/裸枪口/一级弹",

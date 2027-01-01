@@ -317,6 +317,29 @@ func reset_all() -> void:
 		_revive(tg)
 
 
+## 破片 AoE（2027-01-01 靶场练习雷）：半径内立起假人吃距离衰减伤害，
+## 走 on_hit 同一套三角洲甲公式（甲伤=伤害、pen4、击杀计分）——实战雷
+## 炸兵同款口径在靶场复现，调甲档/血量直接拿真实数字。返回命中假人数
+func aoe_hit(at: Vector3, r: float, dmg0: float) -> int:
+	var n := 0
+	for i in _targets.size():
+		var tg: Dictionary = _targets[i]
+		if not bool(tg["alive"]):
+			continue
+		var root: Node3D = tg["root"]
+		var piv: Node3D = tg["pivot"]
+		# 胸位：root 地坪 + 1.0m，移动靶随 pivot 横移（与弹道射线同款取位）
+		var tc := Vector3(root.position.x + piv.position.x,
+				root.position.y + 1.0, root.position.z)
+		var d := tc.distance_to(at)
+		if d > r:
+			continue
+		var dm := dmg0 * (1.0 - 0.6 * d / r)
+		on_hit(i, dm, dm, 4)
+		n += 1
+	return n
+
+
 # ================= 内部 =================
 
 func _revive(tg: Dictionary) -> void:
