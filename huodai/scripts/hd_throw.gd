@@ -8,6 +8,8 @@ extends Node
 
 static var smoke_spheres: Array = []   # [{pos, r, t}]（本局活烟球；reset 清）
 
+const THROW_LOFT := 0.364              # 出手恒抬仰角（tan 20°）——抛物线弧度源
+
 var _world
 var _player
 var _soldiers
@@ -96,9 +98,14 @@ func throw_one(kind: String, from: Vector3, dir: Vector3) -> void:
 	node.add_child(body)
 	node.position = from
 	add_child(node)
-	# 出手速度 17 m/s（真实投掷档；旧 13 + 重力 19 → 扔 ~9m 就砸地 = 「下坠不科学」）
-	_projs.append({"kind": kind, "node": node, "vel": dir.normalized() * 17.0
-			+ Vector3(0.0, 2.5, 0.0), "t": 0.0, "landed": false, "fuse_t": 0.0,
+	# 出手：17 m/s（真实投掷档）+ 恒抬 20° 仰角——抛物线出手（2027-01-01 用户
+	# 「手雷应该按抛物线来，不能延直线」：旧固定 +2.5 上抬太弱，平瞄弧顶只比
+	# 视线高 0.3m，弧线读成直线坠地；tan20°×水平速度 → 平瞄弧顶 ~2m、射程 ~24m）
+	var d := dir.normalized()
+	var v := d * 17.0
+	v.y += THROW_LOFT * Vector2(d.x, d.z).length() * 17.0
+	_projs.append({"kind": kind, "node": node, "vel": v, "t": 0.0, "landed": false,
+			"fuse_t": 0.0,
 			"touched": false})
 
 

@@ -2505,8 +2505,12 @@ func _run() -> void:
 	# 17 m/s + 多次弹跳 + 落地滚动（旧：重力 19 + 13 m/s + 落地钉死 = ~8m 砸死）
 	main._throw_item("frag")
 	var flat_from: Vector3 = main.player.pos
+	var apex_y: float = flat_from.y + 1.55   # 出手眼高起算，全程取最大
 	for f_fl in 144:   # 2.4s（破片引信 2.6 前夜）：飞行 + 弹跳 + 滚动
 		main.thrower.update(1.0 / 60.0)
+		if main.thrower._projs.size() > 0:
+			var pn_fl: Node3D = main.thrower._projs[0]["node"] as Node3D
+			apex_y = maxf(apex_y, pn_fl.position.y)
 	var gn: Node3D = null
 	if main.thrower._projs.size() > 0:
 		gn = main.thrower._projs[0]["node"] as Node3D
@@ -2516,6 +2520,8 @@ func _run() -> void:
 				gn.position.z - flat_from.z).length()
 	check("手雷携行距离（平抛 2.4s ≥ 12m——旧物理 ~8m 砸死）", carry >= 12.0,
 		"%.1fm" % carry)
+	check("抛物线弧顶（平瞄弧顶比出手点高 ≥1.2m——直线飞行会 fail）",
+		apex_y >= flat_from.y + 1.55 + 1.2, "%.2fm" % (apex_y - flat_from.y))
 	for f_fl2 in 60:
 		main.thrower.update(1.0 / 60.0)
 	check("延时引信到点起爆（2.6s 档）", main.thrower._projs.is_empty())
