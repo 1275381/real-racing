@@ -2590,6 +2590,22 @@ func _run() -> void:
 			main.thrower._projs.size()])
 	for f_rp2 in 200:
 		main.thrower.update(1.0 / 60.0)   # 清场：别把练习雷带进下游
+	# 弹体尺寸锁（2027-01-01 用户「烟雾弹黑色的剑模很大」——旧裸 CylinderMesh
+	# 默认 0.5 半径/2m 高、裸 BoxMesh 默认 1m 立方，出手时相机前一根巨物）：
+	# 三种雷弹体最长边 ≤ 0.2m（真实雷体 9~13cm 档）
+	var sz_max := 0.0
+	for tk_k in ["frag", "smoke", "flash"]:
+		main.thrower.reset_all()
+		main._route_key(int(HDData.THROW_KEYS[tk_k]))
+		await frames(1)
+		if main.thrower._projs.size() > 0:
+			var pnode: Node3D = main.thrower._projs[0]["node"] as Node3D
+			var pmi: MeshInstance3D = pnode.get_child(0) as MeshInstance3D
+			var ab: AABB = pmi.mesh.get_aabb()
+			sz_max = maxf(sz_max, maxf(ab.size.x, maxf(ab.size.y, ab.size.z)))
+	main.thrower.reset_all()
+	check("三种雷弹体最长边 ≤0.2m（烟罐/闪光柱/破片球——旧默认 mesh 2m/1m 巨物）",
+		sz_max > 0.0 and sz_max <= 0.2, "%.2fm" % sz_max)
 	main._enter_range()
 	await frames(3)
 	check("临时配件·夹具：真实装配 = 机瞄/无握把/裸枪口/一级弹",

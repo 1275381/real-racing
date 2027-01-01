@@ -72,15 +72,24 @@ func throw_one(kind: String, from: Vector3, dir: Vector3) -> void:
 	match kind:
 		"frag":
 			var fg := SphereMesh.new()
-			fg.radius = 0.07
-			fg.height = 0.14
+			fg.radius = 0.055
+			fg.height = 0.11
 			mesh = fg
 			mat.albedo_color = Color(0.25, 0.3, 0.22)
 		"smoke":
-			mesh = CylinderMesh.new()
+			# M18 式烟罐弹体（旧版裸 CylinderMesh 默认半径 0.5/高 2.0——出手时
+			# 相机前一根两米黑柱，用户读作「黑色的剑」）
+			var sk := CylinderMesh.new()
+			sk.top_radius = 0.032
+			sk.bottom_radius = 0.032
+			sk.height = 0.13
+			mesh = sk
 			mat.albedo_color = Color(0.4, 0.42, 0.4)
 		_:
-			mesh = BoxMesh.new()
+			# 闪光柱（旧裸 BoxMesh 默认 1m 立方，同为巨物）
+			var fb := BoxMesh.new()
+			fb.size = Vector3(0.035, 0.09, 0.035)
+			mesh = fb
 			mat.albedo_color = Color(0.5, 0.5, 0.55)
 	body.mesh = mesh
 	body.set_surface_override_material(0, mat)
@@ -112,8 +121,8 @@ func update(dt: float) -> void:
 			n.position += step
 			n.rotate_x(dt * 7.0)
 			var gy: float = _world.ground_height(n.position.x, n.position.z, n.position.y)
-			if n.position.y <= gy + 0.07:
-				n.position.y = gy + 0.07
+			if n.position.y <= gy + 0.05:
+				n.position.y = gy + 0.05
 				p["touched"] = true   # 撞击引信记号（烟雾弹落地即放烟）
 				if v.y < -2.2:
 					v.y = -v.y * 0.42   # 真实弹性：蹦起再落（可多次，每次衰能）
@@ -136,7 +145,7 @@ func update(dt: float) -> void:
 					step2 = Vector3.ZERO
 				n.position += step2
 				n.position.y = _world.ground_height(
-						n.position.x, n.position.z, n.position.y) + 0.07
+						n.position.x, n.position.z, n.position.y) + 0.05
 				n.rotate_x(dt * 8.0)
 				v = Vector3(hv.x, 0.0, hv.z)
 			else:
