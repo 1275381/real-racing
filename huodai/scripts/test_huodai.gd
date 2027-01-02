@@ -2520,8 +2520,8 @@ func _run() -> void:
 				gn.position.z - flat_from.z).length()
 	check("手雷携行距离（平抛 2.4s ≥ 12m——旧物理 ~8m 砸死）", carry >= 12.0,
 		"%.1fm" % carry)
-	check("抛物线弧顶（平瞄弧顶比出手点高 ≥1.2m——直线飞行会 fail）",
-		apex_y >= flat_from.y + 1.55 + 1.2, "%.2fm" % (apex_y - flat_from.y))
+	check("抛物线弧顶（平瞄弧顶比出手点高 ≥2.5m——弱弧/直线飞行会 fail）",
+		apex_y >= flat_from.y + 1.55 + 2.5, "%.2fm" % (apex_y - flat_from.y))
 	for f_fl2 in 60:
 		main.thrower.update(1.0 / 60.0)
 	check("延时引信到点起爆（2.6s 档）", main.thrower._projs.is_empty())

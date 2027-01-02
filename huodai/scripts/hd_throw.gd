@@ -8,7 +8,8 @@ extends Node
 
 static var smoke_spheres: Array = []   # [{pos, r, t}]（本局活烟球；reset 清）
 
-const THROW_LOFT := 0.364              # 出手恒抬仰角（tan 20°）——抛物线弧度源
+const THROW_LOFT := 0.625              # 出手恒抬仰角（tan 32°）——高抛物线弧度源
+                                     # （2027-01-02 用户「画面也要是弧形的」：20° 弧顶 1.6m/24m 远第一人称读成直线，32° 弧顶 ~3.2m 才有看得见的弧）
 
 var _world
 var _player
@@ -98,12 +99,12 @@ func throw_one(kind: String, from: Vector3, dir: Vector3) -> void:
 	node.add_child(body)
 	node.position = from
 	add_child(node)
-	# 出手：17 m/s（真实投掷档）+ 恒抬 20° 仰角——抛物线出手（2027-01-01 用户
+	# 出手：15 m/s + 恒抬 32° 仰角——抛物线出手（2027-01-01 用户
 	# 「手雷应该按抛物线来，不能延直线」：旧固定 +2.5 上抬太弱，平瞄弧顶只比
-	# 视线高 0.3m，弧线读成直线坠地；tan20°×水平速度 → 平瞄弧顶 ~2m、射程 ~24m）
+	# 视线高 0.3m，弧线读成直线坠地；tan32°×水平速度 → 平瞄弧顶 ~3.2m、射程 ~23m）
 	var d := dir.normalized()
-	var v := d * 17.0
-	v.y += THROW_LOFT * Vector2(d.x, d.z).length() * 17.0
+	var v := d * 15.0
+	v.y += THROW_LOFT * Vector2(d.x, d.z).length() * 15.0
 	_projs.append({"kind": kind, "node": node, "vel": v, "t": 0.0, "landed": false,
 			"fuse_t": 0.0,
 			"touched": false})
